@@ -19,6 +19,7 @@ def migrate_schema():
         conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE"))
         conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE"))
         conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS daily_limit INTEGER"))
+        conn.execute(text("ALTER TABLE download_jobs ADD COLUMN IF NOT EXISTS detail VARCHAR"))
 
 
 def promote_configured_admins():

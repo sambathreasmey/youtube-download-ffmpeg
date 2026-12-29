@@ -27,6 +27,7 @@ class DownloadJob(Base):
     output_file = Column(String)
     created_at = Column(DateTime, server_default=func.now())
     error_message = Column(String, nullable=True)
+    detail = Column(String, nullable=True)  # live progress text (speed, ETA...)
 
     user = relationship("User", back_populates="downloads")
 

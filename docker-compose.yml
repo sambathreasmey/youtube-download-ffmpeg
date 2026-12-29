@@ -27,7 +27,6 @@ services:
 
   worker:
     build: ./app
-    container_name: yt-worker
     command: ["python", "worker.py"]
     volumes:
       - ./downloads:/downloads

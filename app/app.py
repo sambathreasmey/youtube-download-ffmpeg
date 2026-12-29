@@ -9,6 +9,7 @@ from utils import (
     get_user_limit, count_downloads_today, SETTING_DEFAULTS,
 )
 from config import Config
+from presets import public_presets, public_audio_presets
 from models import DownloadJob, User
 import yt_dlp
 import pika
@@ -172,7 +173,7 @@ def formats():
                 })
 
         # 🔊 AAC audio only
-        elif vcodec == "none" and acodec and acodec.startswith("mp4a"):
+        elif vcodec == "none" and acodec and acodec.startswith(("mp4a", "opus")):
             formats.append({
                 "itag": f.get("format_id"),
                 "quality": f.get("format_note"),
@@ -196,7 +197,7 @@ def formats():
             return (0, x.get("abr") or 0, 0)
     formats.sort(key=sort_key, reverse=True)
 
-    return jsonify({"formats": formats})
+    return jsonify({"formats": formats, "presets": public_presets(), "audio_presets": public_audio_presets()})
 
 
 @app.route("/download", methods=["POST"])
@@ -268,6 +269,7 @@ def progress(job_id):
         "output_file": job.output_file,
         "download_url": download_url,
         "error_message": job.error_message,
+        "detail": job.detail,
     }
     db.close()
     return jsonify(data)
@@ -294,6 +296,7 @@ def admin_dashboard():
     return render_template(
         "admin.html", rows=rows, settings=settings,
         me=get_db_user(session["user_id"]),
+        user=get_db_user(session["user_id"]),
     )
 
 

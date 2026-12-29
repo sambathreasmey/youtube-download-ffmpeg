@@ -1,28 +1,19 @@
-<!doctype html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <title>Login</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-</head>
-<body>
-<div class="app-shell">
-  <div class="card glass">
-    <h2>Login</h2>
+{% extends "base.html" %}
+{% block title %}Login · YT Downloader{% endblock %}
+{% block body %}
+<div class="center-screen">
+  <div class="card auth-card">
+    <h2>Welcome back</h2>
+    <p class="sub">Sign in to start downloading.</p>
     {% with messages = get_flashed_messages(with_categories=true) %}
-      {% if messages %}
-        {% for cat, msg in messages %}
-          <p style="color:tomato">{{ msg }}</p>
-        {% endfor %}
-      {% endif %}
+      {% for cat, msg in messages %}<div class="flash {{ cat }}">{{ msg }}</div>{% endfor %}
     {% endwith %}
     <form method="post">
-      <input type="email" name="email" placeholder="Email" required>
-      <input type="password" name="password" placeholder="Password" required>
+      <label>Email <input type="email" name="email" placeholder="you@example.com" required></label>
+      <label>Password <input type="password" name="password" placeholder="••••••••" required></label>
       <button type="submit">Sign in</button>
     </form>
-    <p>Don’t have account? <a href="{{ url_for('register') }}">Register</a></p>
+    <p class="auth-foot">Don't have an account? <a href="{{ url_for('register') }}">Register</a></p>
   </div>
 </div>
-</body>
-</html>
+{% endblock %}

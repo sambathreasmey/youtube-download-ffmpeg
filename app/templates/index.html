@@ -1,73 +1,121 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8"/>
-  <title>🎧 YT Downloader</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-</head>
-<body>
-<div class="app-shell">
-  <div class="card glass">
-    {% if user %}
-      <p style="margin-bottom:10px;">👋 Hello, {{ user.email }}{% if user.is_admin %} | <a href="{{ url_for('admin_dashboard') }}">Admin</a>{% endif %} | <a href="{{ url_for('logout') }}">Logout</a></p>
-    {% else %}
-      <p style="margin-bottom:10px;"><a href="{{ url_for('login') }}">Login</a> or <a href="{{ url_for('register') }}">Register</a></p>
-    {% endif %}
+{% extends "base.html" %}
+{% block title %}YT Downloader{% endblock %}
+{% block body %}
+<div class="container">
+  <div class="hero">
+    <h1>Download any video or audio</h1>
+    <p>Paste a YouTube link, pick a quality, done.</p>
+  </div>
 
-    <h1>🎧 YT Downloader</h1>
+  {% if user %}
+  {% if usage %}
+  <div class="card credits" id="credit"
+       data-used="{{ usage.used }}" data-limit="{{ usage.limit }}">
+    <div class="credits-head">
+      <span>Daily credits</span>
+      <span><strong id="credit-remaining">{{ usage.remaining }}</strong> left · <span id="credit-used">{{ usage.used }}</span> / {{ usage.limit }} used today</span>
+    </div>
+    <div class="meter" id="credit-meter"><span></span></div>
+  </div>
+  {% endif %}
 
-    {% if usage %}
-    <p id="credit" style="margin-bottom:10px;">
-      Daily credits: <strong id="credit-remaining">{{ usage.remaining }}</strong> left
-      ({{ usage.used }} / {{ usage.limit }} used today)
-    </p>
-    {% endif %}
-
-    {% if user %}
-    <form id="url-form">
-      <input type="text" id="url" placeholder="Paste YouTube URL..." required>
-      <button type="submit">Get Formats</button>
+  <div class="card">
+    <form id="url-form" class="input-big">
+      <input type="text" id="url" placeholder="Paste YouTube URL…" required>
+      <button type="submit" id="formats-btn">Get formats</button>
     </form>
-    {% else %}
-      <p>Please <a href="{{ url_for('login') }}">login</a> to use the downloader.</p>
-    {% endif %}
 
-    <div id="preview" class="preview-wrapper" style="display:none;">
+    <div id="preview" class="preview-wrapper" style="display:none; margin-top:18px;">
       <img id="yt-thumb" class="preview-thumb" src="" alt="Preview thumbnail">
       <div id="play-overlay" class="play-overlay"><span>▶</span></div>
       <div id="player-container" class="yt-embed" style="display:none;">
-        <iframe id="yt-frame"
-                src=""
-                title="YouTube video player"
+        <iframe id="yt-frame" src="" title="YouTube video player"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                referrerpolicy="strict-origin-when-cross-origin"
-                allowfullscreen>
-        </iframe>
+                referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
       </div>
     </div>
+  </div>
 
+  <div class="card" id="formats-card" style="display:none;">
+    <div class="tabs" id="tabs">
+      <button type="button" class="tab active" data-tab="presets">Best &amp; Social</button>
+      <button type="button" class="tab" data-tab="video">Video</button>
+      <button type="button" class="tab" data-tab="audio">Audio</button>
+    </div>
     <div id="formats"></div>
   </div>
 
-  <div class="card glass" id="job-status" style="display:none;">
-    <h2>Progress</h2>
-    <p id="job-text">Waiting...</p>
+  <div class="card" id="job-status" style="display:none;">
+    <div class="progress-top">
+      <h2 style="margin:0">Progress</h2>
+      <span class="status-pill" id="job-pill">queued</span>
+    </div>
+    <div class="stepper" id="stepper">
+      <div class="step" data-step="0"><i>1</i><span>Queued</span></div>
+      <div class="step" data-step="1"><i>2</i><span>Preparing</span></div>
+      <div class="step" data-step="2"><i>3</i><span>Downloading</span></div>
+      <div class="step" data-step="3"><i>4</i><span>Processing</span></div>
+      <div class="step" data-step="4"><i>✓</i><span>Done</span></div>
+    </div>
+    <div class="pct-row">
+      <span class="pct" id="job-pct">0%</span>
+      <span class="elapsed" id="job-elapsed">0:00</span>
+    </div>
+    <div class="meter big" id="job-meter"><span></span></div>
+    <p class="sub" id="job-text" style="margin:10px 0 0">Waiting…</p>
+    <div class="dl-link" id="job-link"></div>
   </div>
+  {% else %}
+  <div class="card" style="text-align:center">
+    <h2>Sign in to start</h2>
+    <p class="sub">You need an account to download.</p>
+    <a class="btn" href="{{ url_for('login') }}">Login</a>
+    <a class="btn secondary" style="background:var(--surface-2);border:1px solid var(--border)" href="{{ url_for('register') }}">Register</a>
+  </div>
+  {% endif %}
 </div>
 
 <script>
 const form = document.getElementById('url-form');
 
 if (form) {
+  const formatsCard = document.getElementById('formats-card');
   const formatsDiv = document.getElementById('formats');
   const jobBox = document.getElementById('job-status');
   const jobText = document.getElementById('job-text');
+  const jobPill = document.getElementById('job-pill');
+  const jobMeter = document.querySelector('#job-meter > span');
+  const jobLink = document.getElementById('job-link');
   const previewBox = document.getElementById('preview');
   const ytFrame = document.getElementById('yt-frame');
   const thumbImg = document.getElementById('yt-thumb');
   const playerContainer = document.getElementById('player-container');
   const playOverlay = document.getElementById('play-overlay');
+  const formatsBtn = document.getElementById('formats-btn');
+  const creditBox = document.getElementById('credit');
+
+  let allFormats = [];
+  let allPresets = [];
+  let allAudioPresets = [];
+  let currentTab = 'presets';
+  let currentUrl = '';
+
+  // ---- credits meter ----
+  function renderCredits() {
+    if (!creditBox) return;
+    const used = parseInt(creditBox.dataset.used), limit = parseInt(creditBox.dataset.limit);
+    const pct = limit > 0 ? Math.min(100, (used / limit) * 100) : 100;
+    document.getElementById('credit-used').textContent = used;
+    document.getElementById('credit-remaining').textContent = Math.max(0, limit - used);
+    const meter = document.getElementById('credit-meter');
+    meter.firstElementChild.style.width = pct + '%';
+    meter.classList.toggle('low', pct >= 80);
+  }
+  renderCredits();
+
+  function esc(s) {
+    return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
 
   function extractYoutubeId(url) {
     try {
@@ -86,57 +134,213 @@ if (form) {
     if (bytes < 1024) return bytes + " B";
     const kb = bytes / 1024;
     if (kb < 1024) return kb.toFixed(1) + " KB";
-    const mb = kb / 1024;
-    return mb.toFixed(1) + " MB";
+    return (kb / 1024).toFixed(1) + " MB";
   }
 
-  // turn numeric resolution/fps into nice text
   function renderResolution(f) {
-    const w = f.width || 0;
-    const h = f.height || 0;
-    const fps = f.fps;
+    const h = f.height || parseInt((f.resolution || '').split('x').pop()) || 0;
     let label = f.resolution || "";
-
     if (h >= 2160) label = "4K UHD";
     else if (h >= 1440) label = "2K QHD";
     else if (h >= 1080) label = "FHD 1080p";
-    else if (h >= 720)  label = "HD 720p";
-    else if (h > 0)     label = "SD";
-
-    // add refresh if present
-    if (fps && [24,25,30,50,60].includes(fps)) {
-      label += ` ${fps} Hz`;
-    } else if (fps) {
-      label += ` ${fps} Hz`;
-    }
-
+    else if (h >= 720) label = "HD 720p";
+    else if (h > 0) label = h + "p";
+    if (f.fps) label += ` · ${f.fps} fps`;
     return label;
   }
 
-  // play overlay → show iframe
+  // ---- preview ----
   playOverlay.addEventListener('click', () => {
     playOverlay.style.display = 'none';
     thumbImg.style.display = 'none';
     playerContainer.style.display = 'block';
-    // Use a clean parameter addition to prevent appending ?autoplay=1 multiple times
-    if (!ytFrame.src.includes('autoplay=1')) {
-        ytFrame.src += "?autoplay=1";
-    }
+    if (!ytFrame.src.includes('autoplay=1')) ytFrame.src += "?autoplay=1";
   });
+
+  // ---- tabs ----
+  document.querySelectorAll('#tabs .tab').forEach(t => t.addEventListener('click', () => {
+    currentTab = t.dataset.tab;
+    document.querySelectorAll('#tabs .tab').forEach(x => x.classList.toggle('active', x === t));
+    renderFormats();
+  }));
+
+  function presetItem(p, prefix, isAudio) {
+    const item = document.createElement('div');
+    item.className = 'format-item';
+    item.innerHTML = `
+      <div class="format-main">
+        <span class="format-title">${esc(p.label)}</span>
+        <span class="badge ${isAudio ? 'audio' : ''}">${esc(p.badge)}</span>
+        <span class="meta" style="flex-basis:100%">${esc(p.desc)}</span>
+      </div>
+      <button class="dl-btn small" data-quality="${prefix}${esc(p.key)}" data-is-audio="${isAudio}">Download ${isAudio ? 'audio' : 'video'}</button>`;
+    return item;
+  }
+
+  function renderPresets() {
+    const wrap = document.createElement('div');
+    wrap.className = 'format-list';
+    allPresets.forEach(p => wrap.appendChild(presetItem(p, 'preset:', false)));
+    formatsDiv.innerHTML = '';
+    formatsDiv.appendChild(wrap);
+    wrap.querySelectorAll('.dl-btn').forEach(btn => btn.addEventListener('click', () => startDownload(btn)));
+  }
+
+  function renderAudio() {
+    const wrap = document.createElement('div');
+    wrap.className = 'format-list';
+    const h1 = document.createElement('div');
+    h1.className = 'meta';
+    h1.textContent = 'Convert to';
+    wrap.appendChild(h1);
+    allAudioPresets.forEach(p => wrap.appendChild(presetItem(p, 'apreset:', true)));
+
+    const streams = allFormats.filter(f => f.best_for === 'audio');
+    if (streams.length) {
+      const h2 = document.createElement('div');
+      h2.className = 'meta';
+      h2.style.marginTop = '10px';
+      h2.textContent = 'Or pick a specific source stream (saved as MP3)';
+      wrap.appendChild(h2);
+      streams.forEach(f => {
+        const title = (f.quality || 'Audio') + (f.abr ? ` · ${Math.round(f.abr)} kbps` : '');
+        const item = document.createElement('div');
+        item.className = 'format-item';
+        item.innerHTML = `
+          <div class="format-main">
+            <span class="format-title">${esc(title)}</span>
+            <span class="badge audio">${esc(f.codec)}</span>
+            ${f.size ? `<span class="meta">${formatSize(f.size)}</span>` : ''}
+          </div>
+          <button class="dl-btn small" data-quality="${esc(f.itag)}" data-is-audio="true">Download audio</button>`;
+        wrap.appendChild(item);
+      });
+    }
+    formatsDiv.innerHTML = '';
+    formatsDiv.appendChild(wrap);
+    wrap.querySelectorAll('.dl-btn').forEach(btn => btn.addEventListener('click', () => startDownload(btn)));
+  }
+
+  function renderFormats() {
+    if (currentTab === 'presets') return renderPresets();
+    if (currentTab === 'audio') return renderAudio();
+    const list = allFormats.filter(f => (f.best_for === 'audio') === (currentTab === 'audio'));
+    if (!list.length) {
+      formatsDiv.innerHTML = '<div class="empty">No formats available.</div>';
+      return;
+    }
+    const wrap = document.createElement('div');
+    wrap.className = 'format-list';
+    list.forEach(f => {
+      const isAudio = f.best_for === 'audio';
+      const title = isAudio ? (f.quality || 'Audio') + (f.abr ? ` · ${Math.round(f.abr)} kbps` : '') : renderResolution(f);
+      const item = document.createElement('div');
+      item.className = 'format-item';
+      item.innerHTML = `
+        <div class="format-main">
+          <span class="format-title">${esc(title)}</span>
+          <span class="badge ${isAudio ? 'audio' : ''}">${esc(f.codec)}</span>
+          ${!isAudio && f.quality ? `<span class="meta">${esc(f.quality)}</span>` : ''}
+          ${f.size ? `<span class="meta">${formatSize(f.size)}</span>` : ''}
+        </div>
+        <button class="dl-btn small" data-quality="${esc(isAudio ? f.itag : f.quality)}" data-is-audio="${isAudio}">Download ${isAudio ? 'audio' : 'video'}</button>`;
+      wrap.appendChild(item);
+    });
+    formatsDiv.innerHTML = '';
+    formatsDiv.appendChild(wrap);
+
+    wrap.querySelectorAll('.dl-btn').forEach(btn => btn.addEventListener('click', () => startDownload(btn)));
+  }
+
+  // ---- real-time progress (smooth animated) ----
+  const jobPct = document.getElementById('job-pct');
+  const jobElapsed = document.getElementById('job-elapsed');
+  const jobMeterEl = document.getElementById('job-meter');
+  const steps = [...document.querySelectorAll('#stepper .step')];
+  const STEP_OF = {queued: 0, preparing: 1, downloading: 2, converting: 3, merging: 3, done: 4, failed: 3, error: 3};
+
+  let shownPct = 0, targetPct = 0, rafId = null, startedAt = 0, timerId = null, pollToken = 0;
+
+  function tick() {
+    // ease the displayed value toward the real value
+    shownPct += (targetPct - shownPct) * 0.12;
+    if (Math.abs(targetPct - shownPct) < 0.05) shownPct = targetPct;
+    jobMeter.style.width = shownPct + '%';
+    jobPct.textContent = Math.round(shownPct) + '%';
+    rafId = shownPct === targetPct ? null : requestAnimationFrame(tick);
+  }
+  function setTarget(p) {
+    targetPct = Math.max(0, Math.min(100, p));
+    if (!rafId) rafId = requestAnimationFrame(tick);
+  }
+  function setStep(status) {
+    const cur = STEP_OF[status] ?? 0;
+    const failed = status === 'failed' || status === 'error';
+    steps.forEach((s, i) => {
+      s.classList.toggle('done', i < cur || status === 'done');
+      s.classList.toggle('active', i === cur && status !== 'done' && !failed);
+      s.classList.toggle('failed', failed && i === cur);
+    });
+  }
+  function fmtElapsed(ms) {
+    const s = Math.floor(ms / 1000);
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
+  function resetProgress() {
+    shownPct = targetPct = 0;
+    jobMeter.style.width = '0%';
+    jobPct.textContent = '0%';
+    jobMeterEl.classList.remove('done', 'failed');
+    jobBox.classList.remove('success');
+    setStep('queued');
+    startedAt = Date.now();
+    clearInterval(timerId);
+    timerId = setInterval(() => { jobElapsed.textContent = fmtElapsed(Date.now() - startedAt); }, 500);
+  }
+
+  async function startDownload(btn) {
+    const isAudio = btn.dataset.isAudio === 'true';
+    const label = `Download ${isAudio ? 'audio' : 'video'}`;
+    const dlForm = new FormData();
+    dlForm.append('url', currentUrl);
+    dlForm.append('quality', btn.dataset.quality);
+    dlForm.append('audio_only', isAudio);
+
+    btn.disabled = true;
+    btn.innerText = 'Starting…';
+    try {
+      const rs = await fetch('/download', {method: 'POST', body: dlForm});
+      const j = await rs.json();
+      if (j.job_id) {
+        if (creditBox) { creditBox.dataset.used = parseInt(creditBox.dataset.used) + 1; renderCredits(); }
+        jobBox.style.display = 'block';
+        jobLink.innerHTML = '';
+        resetProgress();
+        jobBox.scrollIntoView({behavior: 'smooth', block: 'center'});
+        pollJob(j.job_id, ++pollToken);
+      } else {
+        alert(j.error || 'Unknown error');
+      }
+    } catch (err) {
+      alert('Failed to contact server.');
+    }
+    btn.disabled = false;
+    btn.innerText = label;
+  }
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    formatsDiv.innerHTML = 'Loading...';
-    const url = document.getElementById('url').value;
+    formatsCard.style.display = 'block';
+    formatsDiv.innerHTML = '<div class="empty">Loading formats…</div>';
+    formatsBtn.disabled = true;
+    currentUrl = document.getElementById('url').value;
     const fd = new FormData();
-    fd.append('url', url);
+    fd.append('url', currentUrl);
 
-    // show preview
-    const vid = extractYoutubeId(url);
+    const vid = extractYoutubeId(currentUrl);
     if (vid) {
       previewBox.style.display = 'block';
-      const thumb = `https://img.youtube.com/vi/${vid}/hqdefault.jpg`;
-      thumbImg.src = thumb;
+      thumbImg.src = `https://img.youtube.com/vi/${vid}/hqdefault.jpg`;
       thumbImg.style.display = 'block';
       playOverlay.style.display = 'flex';
       playerContainer.style.display = 'none';
@@ -146,100 +350,63 @@ if (form) {
     }
 
     try {
-      const res = await fetch('/formats', {method:'POST', body:fd});
+      const res = await fetch('/formats', {method: 'POST', body: fd});
       const data = await res.json();
-      
       if (data.error) {
-        formatsDiv.innerHTML = `<p style="color: red;">${data.error}</p>`;
-        return;
+        formatsDiv.innerHTML = `<div class="flash danger">${esc(data.error)}</div>`;
+      } else {
+        allFormats = data.formats || [];
+        allPresets = data.presets || [];
+        allAudioPresets = data.audio_presets || [];
+        renderFormats();
       }
-
-      const table = document.createElement('table');
-      table.innerHTML = '<tr><th>itag</th><th>Resolution</th><th>Quality</th><th>Codec</th><th>Size</th><th>Best For</th><th>Action</th></tr>';
-
-      data.formats.forEach(f => {
-        const tr = document.createElement('tr');
-        const isAudio = f.best_for === 'audio';
-        tr.innerHTML = `
-          <td>${f.itag || ''}</td>
-          <td>${renderResolution(f)}</td>
-          <td>${f.quality || ''}</td>
-          <td>${f.codec || ''}</td>
-          <td>${formatSize(f.size)}</td>
-          <td>${f.best_for || ''}</td>
-          <td><button class="dl-btn" data-quality="${f.quality || ''}" data-is-audio="${isAudio}">Download ${isAudio ? 'Audio' : 'Video'}</button></td>
-        `;
-        table.appendChild(tr);
-      });
-
-      formatsDiv.innerHTML = '';
-      formatsDiv.appendChild(table);
-
-      // FIX: Select by class or correct data attribute instead of 'data-itag'
-      table.querySelectorAll('.dl-btn').forEach(btn => {
-        btn.addEventListener('click', async () => {
-          const quality = btn.dataset.quality;
-          const isAudio = btn.dataset.isAudio === 'true'; // JS converts boolean to string in dataset
-          
-          const dlForm = new FormData();
-          dlForm.append('url', url);
-          dlForm.append('quality', quality);
-          dlForm.append('audio_only', isAudio);
-          
-          // Disable button to prevent spam clicking
-          btn.disabled = true;
-          btn.innerText = 'Starting...';
-
-          try {
-            const rs = await fetch('/download', {method:'POST', body: dlForm});
-            const j = await rs.json();
-            
-            if (j.job_id) {
-              jobBox.style.display = 'block';
-              pollJob(j.job_id);
-            } else {
-              alert(j.error || 'Unknown Error');
-              btn.disabled = false;
-              btn.innerText = `Download ${isAudio ? 'Audio' : 'Video'}`;
-            }
-          } catch (err) {
-            alert('Failed to contact server.');
-            btn.disabled = false;
-            btn.innerText = `Download ${isAudio ? 'Audio' : 'Video'}`;
-          }
-        });
-      });
     } catch (err) {
-      formatsDiv.innerHTML = `<p style="color: red;">Failed to load formats.</p>`;
+      formatsDiv.innerHTML = '<div class="flash danger">Failed to load formats.</div>';
     }
+    formatsBtn.disabled = false;
   });
 
-  async function pollJob(jobId) {
+  async function pollJob(jobId, token, failures = 0) {
+    if (token !== pollToken) return;           // a newer download started
     try {
       const r = await fetch('/progress/' + jobId);
       const d = await r.json();
-      
-      if (d.error) {
-        jobText.innerText = d.error;
-        return;
-      }
-      
-      jobText.innerText = `Status: ${d.status} (${d.progress}%)`;
-      
-      if (d.status === 'done') {
+      if (token !== pollToken) return;
+      if (d.error) { jobText.textContent = d.error; return; }
+
+      const status = d.status;
+      setStep(status);
+      jobPill.textContent = status;
+      jobPill.className = 'status-pill ' + status;
+      setTarget(d.progress || 0);
+      jobText.textContent = d.detail || ({queued: 'Waiting in queue…', preparing: 'Preparing…'}[status] || '');
+
+      if (status === 'done') {
+        setTarget(100);
+        clearInterval(timerId);
+        jobMeterEl.classList.add('done');
+        jobBox.classList.add('success');
+        jobText.textContent = 'Ready to download — finished in ' + fmtElapsed(Date.now() - startedAt);
         if (d.download_url) {
-          jobText.innerHTML += `<br><br><a href="${d.download_url}" target="_blank" style="padding: 10px; background: #4CAF50; color: white; text-decoration: none; border-radius: 5px;">Download File</a>`;
+          jobLink.innerHTML = `<a class="btn pop" href="${esc(d.download_url)}" target="_blank">⬇ Download file</a>`;
         }
-      } else if (d.status === 'error' || d.status === 'failed') {
-        jobText.innerHTML += `<br>Error: ${d.error_message || d.error || 'Failed'}`;
+      } else if (status === 'error' || status === 'failed') {
+        clearInterval(timerId);
+        jobMeterEl.classList.add('failed');
+        jobText.textContent = 'Error: ' + (d.error_message || d.error || 'Failed');
       } else {
-        setTimeout(() => pollJob(jobId), 2000);
+        setTimeout(() => pollJob(jobId, token), 700);
       }
     } catch (err) {
-      jobText.innerHTML += `<br>Error: Lost connection to server.`;
+      if (failures < 5) {
+        jobText.textContent = 'Reconnecting…';
+        setTimeout(() => pollJob(jobId, token, failures + 1), 1500);
+      } else {
+        clearInterval(timerId);
+        jobText.textContent = 'Error: lost connection to server.';
+      }
     }
   }
 }
 </script>
-</body>
-</html>
+{% endblock %}

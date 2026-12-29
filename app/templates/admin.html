@@ -1,59 +1,61 @@
-<!doctype html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <title>Admin Dashboard</title>
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-</head>
-<body>
-<div class="app-shell">
-  <div class="card glass">
-    <p><a href="{{ url_for('index') }}">&larr; Back</a> | {{ me.email }} | <a href="{{ url_for('logout') }}">Logout</a></p>
-    <h1>Admin Dashboard</h1>
+{% extends "base.html" %}
+{% block title %}Admin · YT Downloader{% endblock %}
+{% block body %}
+<div class="container">
+  <div>
+    <h1 style="margin:0">Admin dashboard</h1>
+    <p class="sub">Manage users and download limits.</p>
     {% with messages = get_flashed_messages(with_categories=true) %}
-      {% for cat, msg in messages %}
-        <p style="color: {{ 'tomato' if cat == 'danger' else '#4ade80' }}">{{ msg }}</p>
-      {% endfor %}
+      {% for cat, msg in messages %}<div class="flash {{ cat }}">{{ msg }}</div>{% endfor %}
     {% endwith %}
   </div>
 
-  <div class="card glass">
+  <div class="stats">
+    <div class="stat"><b>{{ rows|length }}</b><span>Total users</span></div>
+    <div class="stat"><b>{{ rows|selectattr('user.is_vip')|list|length }}</b><span>VIP users</span></div>
+    <div class="stat"><b>{{ rows|rejectattr('user.is_active')|list|length }}</b><span>Disabled</span></div>
+    <div class="stat"><b>{{ rows|sum(attribute='today') }}</b><span>Downloads today</span></div>
+  </div>
+
+  <div class="card">
     <h2>Download limits</h2>
-    <form method="post" action="{{ url_for('admin_settings') }}">
+    <p class="sub">Global defaults. Individual users can override them below.</p>
+    <form method="post" action="{{ url_for('admin_settings') }}" class="row">
       <label>Free trial days
         <input type="number" min="0" name="free_trial_days" value="{{ settings.free_trial_days }}" required></label>
       <label>Trial daily limit
         <input type="number" min="0" name="free_trial_daily_limit" value="{{ settings.free_trial_daily_limit }}" required></label>
       <label>VIP / post-trial daily limit
         <input type="number" min="0" name="vip_daily_limit" value="{{ settings.vip_daily_limit }}" required></label>
-      <button type="submit">Save</button>
+      <button type="submit">Save limits</button>
     </form>
   </div>
 
-  <div class="card glass">
-    <h2>Users ({{ rows|length }})</h2>
-    <p style="font-size:13px;opacity:.7">Leave "Custom limit" empty to use the global limits above.</p>
+  <div class="card">
+    <h2>Users</h2>
+    <p class="sub">Leave "Custom limit" empty to use the global limits.</p>
+    <div class="table-wrap">
     <table>
-      <tr>
-        <th>ID</th><th>Email</th><th>Today / Limit</th>
-        <th>VIP</th><th>Admin</th><th>Active</th><th>Custom limit</th><th></th>
-      </tr>
+      <thead>
+        <tr><th>ID</th><th>Email</th><th>Today / Limit</th><th>VIP</th><th>Admin</th><th>Active</th><th>Custom limit</th><th></th></tr>
+      </thead>
+      <tbody>
       {% for r in rows %}
       {% set u = r.user %}
       <tr>
-          <td>{{ u.id }}<form id="f{{ u.id }}" method="post" action="{{ url_for('admin_update_user', user_id=u.id) }}"></form></td>
-          <td>{{ u.email }}</td>
-          <td>{{ r.today }} / {{ r.limit }}</td>
-          <td><input type="checkbox" form="f{{ u.id }}" name="is_vip" {{ 'checked' if u.is_vip }}></td>
-          <td><input type="checkbox" form="f{{ u.id }}" name="is_admin" {{ 'checked' if u.is_admin }} {{ 'disabled' if u.id == me.id }}></td>
-          <td><input type="checkbox" form="f{{ u.id }}" name="is_active" {{ 'checked' if u.is_active }} {{ 'disabled' if u.id == me.id }}></td>
-          <td><input type="number" min="0" form="f{{ u.id }}" name="daily_limit" value="{{ u.daily_limit if u.daily_limit is not none }}" style="width:90px"></td>
-          <td><button type="submit" form="f{{ u.id }}">Save</button></td>
+        <td>{{ u.id }}<form id="f{{ u.id }}" method="post" action="{{ url_for('admin_update_user', user_id=u.id) }}"></form></td>
+        <td>{{ u.email }}</td>
+        <td>{{ r.today }} / {{ r.limit }}</td>
+        <td><input type="checkbox" form="f{{ u.id }}" name="is_vip" {{ 'checked' if u.is_vip }}></td>
+        <td><input type="checkbox" form="f{{ u.id }}" name="is_admin" {{ 'checked' if u.is_admin }} {{ 'disabled' if u.id == me.id }}></td>
+        <td><input type="checkbox" form="f{{ u.id }}" name="is_active" {{ 'checked' if u.is_active }} {{ 'disabled' if u.id == me.id }}></td>
+        <td><input type="number" min="0" form="f{{ u.id }}" name="daily_limit" value="{{ u.daily_limit if u.daily_limit is not none }}"></td>
+        <td><button class="small" type="submit" form="f{{ u.id }}">Save</button></td>
       </tr>
       {% endfor %}
+      </tbody>
     </table>
+    </div>
   </div>
 </div>
-</body>
-</html>
+{% endblock %}
