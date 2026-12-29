@@ -3,7 +3,11 @@ from flask import (
     send_from_directory, url_for, redirect, session, flash
 )
 from db import Base, engine, SessionLocal
-from utils import can_download_today, get_clean_youtube_url  # we'll adjust usage
+from utils import (
+    can_download_today, get_clean_youtube_url, migrate_schema,
+    promote_configured_admins, get_settings, save_settings,
+    get_user_limit, count_downloads_today, SETTING_DEFAULTS,
+)
 from config import Config
 from models import DownloadJob, User
 import yt_dlp
@@ -16,6 +20,8 @@ from functools import wraps
 app = Flask(__name__)
 app.secret_key = "super-secret-change-me"  # 🔴 change in prod
 Base.metadata.create_all(bind=engine)
+migrate_schema()
+promote_configured_admins()
 
 
 def get_rabbit_channel():
@@ -38,6 +44,22 @@ def login_required(f):
     def wrapper(*args, **kwargs):
         if "user_id" not in session:
             return redirect(url_for("login", next=request.path))
+        user = get_db_user(session["user_id"])
+        if not user or not user.is_active:
+            session.pop("user_id", None)
+            flash("Account disabled", "danger")
+            return redirect(url_for("login"))
+        return f(*args, **kwargs)
+    return wrapper
+
+
+def admin_required(f):
+    @wraps(f)
+    @login_required
+    def wrapper(*args, **kwargs):
+        user = get_db_user(session["user_id"])
+        if not user or not user.is_admin:
+            return jsonify({"error": "admin only"}), 403
         return f(*args, **kwargs)
     return wrapper
 
@@ -48,7 +70,12 @@ def index():
     user = None
     if "user_id" in session:
       user = get_db_user(session["user_id"])
-    return render_template("index.html", user=user)
+    usage = None
+    if user:
+        limit = get_user_limit(user)
+        used = count_downloads_today(user.id)
+        usage = {"used": used, "limit": limit, "remaining": max(0, limit - used)}
+    return render_template("index.html", user=user, usage=usage)
 
 
 @app.route("/register", methods=["GET", "POST"])
@@ -69,7 +96,8 @@ def register():
 
         user = User(
             email=email,
-            password_hash=generate_password_hash(password)
+            password_hash=generate_password_hash(password),
+            is_admin=email in Config.ADMIN_EMAILS,
         )
         db.add(user)
         db.commit()
@@ -95,6 +123,10 @@ def login():
 
         if not user or not user.password_hash or not check_password_hash(user.password_hash, password):
             flash("Invalid email or password", "danger")
+            return redirect(url_for("login"))
+
+        if not user.is_active:
+            flash("Account disabled", "danger")
             return redirect(url_for("login"))
 
         session["user_id"] = user.id
@@ -247,10 +279,78 @@ def files(filename):
     return send_from_directory(Config.DOWNLOAD_DIR, filename, as_attachment=True)
 
 
+@app.route("/admin")
+@admin_required
+def admin_dashboard():
+    settings = get_settings()
+    db = SessionLocal()
+    users = db.query(User).order_by(User.id).all()
+    rows = [{
+        "user": u,
+        "today": count_downloads_today(u.id),
+        "limit": get_user_limit(u, settings),
+    } for u in users]
+    db.close()
+    return render_template(
+        "admin.html", rows=rows, settings=settings,
+        me=get_db_user(session["user_id"]),
+    )
+
+
+@app.route("/admin/settings", methods=["POST"])
+@admin_required
+def admin_settings():
+    values = {}
+    for key in SETTING_DEFAULTS:
+        try:
+            v = int(request.form.get(key, ""))
+            if v < 0:
+                raise ValueError
+        except ValueError:
+            flash(f"Invalid value for {key}", "danger")
+            return redirect(url_for("admin_dashboard"))
+        values[key] = v
+    save_settings(values)
+    flash("Settings saved", "success")
+    return redirect(url_for("admin_dashboard"))
+
+
+@app.route("/admin/users/<int:user_id>", methods=["POST"])
+@admin_required
+def admin_update_user(user_id):
+    db = SessionLocal()
+    user = db.get(User, user_id)
+    if not user:
+        db.close()
+        flash("User not found", "danger")
+        return redirect(url_for("admin_dashboard"))
+
+    is_self = user.id == session["user_id"]
+    user.is_vip = request.form.get("is_vip") == "on"
+    if not is_self:  # don't let admins lock themselves out
+        user.is_admin = request.form.get("is_admin") == "on"
+        user.is_active = request.form.get("is_active") == "on"
+
+    raw = request.form.get("daily_limit", "").strip()
+    if raw == "":
+        user.daily_limit = None
+    else:
+        try:
+            user.daily_limit = max(0, int(raw))
+        except ValueError:
+            db.close()
+            flash("Invalid daily limit", "danger")
+            return redirect(url_for("admin_dashboard"))
+
+    db.commit()
+    db.close()
+    flash(f"Updated {user.email}", "success")
+    return redirect(url_for("admin_dashboard"))
+
+
 @app.route("/admin/jobs")
-@login_required
+@admin_required
 def admin_jobs():
-    # optionally check is_vip or is_admin here
     db = SessionLocal()
     jobs = db.query(DownloadJob).order_by(DownloadJob.created_at.desc()).limit(100).all()
     out = []

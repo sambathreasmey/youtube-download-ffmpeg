@@ -8,6 +8,9 @@ class User(Base):
     email = Column(String, unique=True, index=True, nullable=False)
     password_hash = Column(String, nullable=True)   # 🔴 added
     is_vip = Column(Boolean, default=False)
+    is_admin = Column(Boolean, default=False, nullable=False, server_default="false")
+    is_active = Column(Boolean, default=True, nullable=False, server_default="true")
+    daily_limit = Column(Integer, nullable=True)  # per-user override; NULL = use global setting
     trial_start = Column(DateTime, server_default=func.now())
 
     downloads = relationship("DownloadJob", back_populates="user")
@@ -26,3 +29,9 @@ class DownloadJob(Base):
     error_message = Column(String, nullable=True)
 
     user = relationship("User", back_populates="downloads")
+
+
+class Setting(Base):
+    __tablename__ = "settings"
+    key = Column(String, primary_key=True)
+    value = Column(String, nullable=False)

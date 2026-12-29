@@ -12,6 +12,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock   # so we can docker exec ffmpeg-helper
     environment:
       - FLASK_ENV=development
+      - ADMIN_EMAILS=${ADMIN_EMAILS:-admin@example.com}   # comma-separated; these accounts become admins
       - DATABASE_URL=postgresql+psycopg2://ytuser:ytpass@postgres:5432/ytdb
       - RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672/
       - DOWNLOAD_DIR=/downloads

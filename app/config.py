@@ -10,3 +10,6 @@ class Config:
     FREE_TRIAL_DAYS = 7
     FREE_TRIAL_DAILY_LIMIT = 10
     VIP_DAILY_LIMIT = 250
+
+    # comma-separated emails that are auto-promoted to admin
+    ADMIN_EMAILS = [e.strip().lower() for e in os.getenv("ADMIN_EMAILS", "").split(",") if e.strip()]

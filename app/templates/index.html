@@ -10,12 +10,19 @@
 <div class="app-shell">
   <div class="card glass">
     {% if user %}
-      <p style="margin-bottom:10px;">👋 Hello, {{ user.email }} | <a href="{{ url_for('logout') }}">Logout</a></p>
+      <p style="margin-bottom:10px;">👋 Hello, {{ user.email }}{% if user.is_admin %} | <a href="{{ url_for('admin_dashboard') }}">Admin</a>{% endif %} | <a href="{{ url_for('logout') }}">Logout</a></p>
     {% else %}
       <p style="margin-bottom:10px;"><a href="{{ url_for('login') }}">Login</a> or <a href="{{ url_for('register') }}">Register</a></p>
     {% endif %}
 
     <h1>🎧 YT Downloader</h1>
+
+    {% if usage %}
+    <p id="credit" style="margin-bottom:10px;">
+      Daily credits: <strong id="credit-remaining">{{ usage.remaining }}</strong> left
+      ({{ usage.used }} / {{ usage.limit }} used today)
+    </p>
+    {% endif %}
 
     {% if user %}
     <form id="url-form">
