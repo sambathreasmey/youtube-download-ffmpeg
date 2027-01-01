@@ -96,3 +96,18 @@ The services are pre-configured to communicate via internal Docker networking:
     ```bash
     docker-compose up --build --no-deps web
     ```
+
+
+---
+
+## Telegram bot
+
+1. Talk to [@BotFather](https://t.me/BotFather) → `/newbot` → copy the token.
+2. Copy `.env.example` to `.env` and set `TELEGRAM_BOT_TOKEN` (and a random `SECRET_KEY`, your `ADMIN_EMAILS`).
+3. `docker-compose up -d --build`
+4. On the website press **Connect Telegram** (one time) and tap *Start* in Telegram.
+
+Then send/share any YouTube link to the bot, pick a format, and watch live progress.
+Commands: `/dashboard` (credits & account), `/history`, `/notify`, `/unlink`, `/help`.
+
+Files above ~49 MB are sent as a signed 24 h download link (set `PUBLIC_BASE_URL` to your public https URL).

@@ -1,61 +1,694 @@
 {% extends "base.html" %}
-{% block title %}Admin · YT Downloader{% endblock %}
+{% block title %}Admin Console · {{ site.site_name }}{% endblock %}
 {% block body %}
-<div class="container">
-  <div>
-    <h1 style="margin:0">Admin dashboard</h1>
-    <p class="sub">Manage users and download limits.</p>
+<div class="admin-shell">
+  <aside class="admin-sidebar">
+    <div class="side-title">Analytics</div>
+    <a href="{{ url_for('admin_dashboard', tab='overview') }}" class="{{ 'active' if tab == 'overview' }}">📊 Overview &amp; Reports</a>
+
+    <div class="side-title">Customers</div>
+    <a href="{{ url_for('admin_dashboard', tab='users') }}" class="{{ 'active' if tab == 'users' }}">👥 Users &amp; Profiles</a>
+    <a href="{{ url_for('admin_dashboard', tab='payments') }}" class="{{ 'active' if tab == 'payments' }}">
+      <span>💳 Subscriptions &amp; Payments</span>
+      {% if pending_payments_count %}<span class="cnt">{{ pending_payments_count }}</span>{% endif %}
+    </a>
+    <a href="{{ url_for('admin_dashboard', tab='plans') }}" class="{{ 'active' if tab == 'plans' }}">💎 Plans &amp; Pricing</a>
+    <a href="{{ url_for('admin_dashboard', tab='promos') }}" class="{{ 'active' if tab == 'promos' }}">🎁 Promo Codes</a>
+
+    <div class="side-title">Operations</div>
+    <a href="{{ url_for('admin_dashboard', tab='daily') }}" class="{{ 'active' if tab == 'daily' }}">🎛️ Daily Controller</a>
+    <a href="{{ url_for('admin_dashboard', tab='jobs') }}" class="{{ 'active' if tab == 'jobs' }}">
+      <span>⚡ Jobs &amp; Queue</span>
+      {% if active_jobs_count %}<span class="cnt info">{{ active_jobs_count }}</span>{% endif %}
+    </a>
+    <a href="{{ url_for('admin_dashboard', tab='services') }}" class="{{ 'active' if tab == 'services' }}">🩺 Services &amp; Storage</a>
+    <a href="{{ url_for('admin_dashboard', tab='settings') }}" class="{{ 'active' if tab == 'settings' }}">⚙️ All Settings</a>
+  </aside>
+
+  <main class="admin-main">
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% for cat, msg in messages %}<div class="flash {{ cat }}">{{ msg }}</div>{% endfor %}
     {% endwith %}
-  </div>
 
-  <div class="stats">
-    <div class="stat"><b>{{ rows|length }}</b><span>Total users</span></div>
-    <div class="stat"><b>{{ rows|selectattr('user.is_vip')|list|length }}</b><span>VIP users</span></div>
-    <div class="stat"><b>{{ rows|rejectattr('user.is_active')|list|length }}</b><span>Disabled</span></div>
-    <div class="stat"><b>{{ rows|sum(attribute='today') }}</b><span>Downloads today</span></div>
-  </div>
-
-  <div class="card">
-    <h2>Download limits</h2>
-    <p class="sub">Global defaults. Individual users can override them below.</p>
-    <form method="post" action="{{ url_for('admin_settings') }}" class="row">
-      <label>Free trial days
-        <input type="number" min="0" name="free_trial_days" value="{{ settings.free_trial_days }}" required></label>
-      <label>Trial daily limit
-        <input type="number" min="0" name="free_trial_daily_limit" value="{{ settings.free_trial_daily_limit }}" required></label>
-      <label>VIP / post-trial daily limit
-        <input type="number" min="0" name="vip_daily_limit" value="{{ settings.vip_daily_limit }}" required></label>
-      <button type="submit">Save limits</button>
-    </form>
-  </div>
-
-  <div class="card">
-    <h2>Users</h2>
-    <p class="sub">Leave "Custom limit" empty to use the global limits.</p>
-    <div class="table-wrap">
-    <table>
-      <thead>
-        <tr><th>ID</th><th>Email</th><th>Today / Limit</th><th>VIP</th><th>Admin</th><th>Active</th><th>Custom limit</th><th></th></tr>
-      </thead>
-      <tbody>
-      {% for r in rows %}
-      {% set u = r.user %}
-      <tr>
-        <td>{{ u.id }}<form id="f{{ u.id }}" method="post" action="{{ url_for('admin_update_user', user_id=u.id) }}"></form></td>
-        <td>{{ u.email }}</td>
-        <td>{{ r.today }} / {{ r.limit }}</td>
-        <td><input type="checkbox" form="f{{ u.id }}" name="is_vip" {{ 'checked' if u.is_vip }}></td>
-        <td><input type="checkbox" form="f{{ u.id }}" name="is_admin" {{ 'checked' if u.is_admin }} {{ 'disabled' if u.id == me.id }}></td>
-        <td><input type="checkbox" form="f{{ u.id }}" name="is_active" {{ 'checked' if u.is_active }} {{ 'disabled' if u.id == me.id }}></td>
-        <td><input type="number" min="0" form="f{{ u.id }}" name="daily_limit" value="{{ u.daily_limit if u.daily_limit is not none }}"></td>
-        <td><button class="small" type="submit" form="f{{ u.id }}">Save</button></td>
-      </tr>
-      {% endfor %}
-      </tbody>
-    </table>
+    {# ======================= OVERVIEW & REPORTING ======================= #}
+    {% if tab == 'overview' %}
+    <div class="row" style="justify-content:space-between;align-items:center">
+      <div>
+        <h1 style="margin:0">Overview &amp; Reporting</h1>
+        <p class="sub" style="margin:0">Revenue, subscribers, daily usage and platform health.</p>
+      </div>
+      <div class="row" style="gap:8px">
+        <a class="btn small secondary" href="{{ url_for('admin_export_csv', kind='users') }}">⬇ Users CSV</a>
+        <a class="btn small secondary" href="{{ url_for('admin_export_csv', kind='payments') }}">⬇ Payments CSV</a>
+        <a class="btn small secondary" href="{{ url_for('admin_export_csv', kind='jobs') }}">⬇ Jobs CSV</a>
+      </div>
     </div>
-  </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <span class="k-label">Total Revenue</span>
+        <span class="k-val">{{ settings.currency_symbol }}{{ '%.2f'|format(kpi.rev_total) }}</span>
+        <span class="k-sub">Last 30d: {{ settings.currency_symbol }}{{ '%.2f'|format(kpi.rev_30d) }}</span>
+      </div>
+      <div class="kpi">
+        <span class="k-label">Paid Subscribers</span>
+        <span class="k-val">{{ kpi.paid_users }}</span>
+        <span class="k-sub">{% if pending_payments_count %}<a href="{{ url_for('admin_dashboard', tab='payments') }}" style="color:#fde68a">{{ pending_payments_count }} pending approval →</a>{% else %}No pending approvals{% endif %}</span>
+      </div>
+      <div class="kpi">
+        <span class="k-label">Total Users</span>
+        <span class="k-val">{{ kpi.total_users }}</span>
+        <span class="k-sub">+{{ kpi.new_7d }} in 7d · {{ kpi.tg_linked }} on Telegram</span>
+      </div>
+      <div class="kpi">
+        <span class="k-label">Downloads Today</span>
+        <span class="k-val">{{ kpi.dl_today }}</span>
+        <span class="k-sub">{% if kpi.global_cap %}Cap: {{ kpi.dl_today }} / {{ kpi.global_cap }}{% else %}Total all-time: {{ kpi.dl_total }}{% endif %}</span>
+      </div>
+      <div class="kpi">
+        <span class="k-label">Success Rate</span>
+        <span class="k-val">{{ kpi.success_rate }}%</span>
+        <span class="k-sub">{{ active_jobs_count }} active in queue</span>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2>Downloads (Last 14 Days)</h2>
+        <div class="chart-bars">
+          {% for i in range(chart_days|length) %}
+          <div class="bar-col" title="{{ chart_days[i] }}: {{ dl_values[i] }} downloads">
+            <span class="bar-lbl">{{ dl_values[i] if dl_values[i] else '' }}</span>
+            <div class="bar-fill" style="height:{{ ((dl_values[i] / dl_max) * 100)|round|int }}%"></div>
+            <span class="bar-lbl">{{ chart_days[i] }}</span>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Revenue (Last 14 Days)</h2>
+        <div class="chart-bars">
+          {% for i in range(chart_days|length) %}
+          <div class="bar-col" title="{{ chart_days[i] }}: {{ settings.currency_symbol }}{{ '%.2f'|format(rev_values[i]) }}">
+            <span class="bar-lbl">{{ ('%.0f'|format(rev_values[i])) if rev_values[i] else '' }}</span>
+            <div class="bar-fill rev" style="height:{{ ((rev_values[i] / rev_max) * 100)|round|int }}%"></div>
+            <span class="bar-lbl">{{ chart_days[i] }}</span>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2>Top Formats &amp; Presets (14d)</h2>
+        {% if top_qualities %}
+        <div class="stack" style="margin-top:12px">
+          {% set qmax = top_qualities[0][1] %}
+          {% for lbl, cnt in top_qualities %}
+          <div>
+            <div class="credits-head" style="font-size:13px"><span>{{ lbl }}</span><span>{{ cnt }}</span></div>
+            <div class="meter" style="margin-top:4px"><span style="width:{{ ((cnt / qmax) * 100)|round|int }}%"></span></div>
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}<p class="empty">No downloads in the last 14 days.</p>{% endif %}
+      </div>
+
+      <div class="card">
+        <h2>Top Users</h2>
+        {% if top_users %}
+        <table>
+          <tbody>
+          {% for item in top_users %}
+          {% set u = item.user %}
+          <tr>
+            <td>
+              <a href="{{ url_for('admin_user_detail', user_id=u.id) }}" class="user-cell" style="color:inherit">
+                <span class="avatar sm" style="background:{{ u.avatar_gradient }}">
+                  {% if u.avatar_url %}<img src="{{ u.avatar_url }}" alt="">{% else %}{{ u.initials }}{% endif %}
+                </span>
+                <div>
+                  <div><strong>{{ u.display_name }}</strong></div>
+                  <div class="sub-line">{{ u.email }}</div>
+                </div>
+              </a>
+            </td>
+            <td style="text-align:right"><strong>{{ item.count }}</strong> <span class="meta">downloads</span></td>
+          </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        {% else %}<p class="empty">No user activity yet.</p>{% endif %}
+      </div>
+    </div>
+
+    {# ======================= USERS & PROFILES ======================= #}
+    {% elif tab == 'users' %}
+    <div class="card">
+      <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:14px">
+        <div>
+          <h2 style="margin:0">Users Management ({{ rows|length }})</h2>
+          <p class="sub" style="margin:0">Click any user to manage their profile, avatar, subscription, or bonus credits.</p>
+        </div>
+        <a class="btn small secondary" href="{{ url_for('admin_export_csv', kind='users') }}">⬇ Export CSV</a>
+      </div>
+
+      <form method="get" action="{{ url_for('admin_dashboard') }}" class="row" style="margin-bottom:14px">
+        <input type="hidden" name="tab" value="users">
+        <input type="text" name="q" value="{{ q }}" placeholder="Search email, name, or @telegram…" style="flex:2;min-width:220px">
+        <select name="filter" style="flex:1;min-width:150px">
+          <option value="all" {{ 'selected' if flt=='all' }}>All users</option>
+          <option value="paid" {{ 'selected' if flt=='paid' }}>Paid / VIP</option>
+          <option value="trial" {{ 'selected' if flt=='trial' }}>Free Trial</option>
+          <option value="expired" {{ 'selected' if flt=='expired' }}>Expired / Free</option>
+          <option value="telegram" {{ 'selected' if flt=='telegram' }}>Telegram Linked</option>
+          <option value="disabled" {{ 'selected' if flt=='disabled' }}>Disabled</option>
+          <option value="admin" {{ 'selected' if flt=='admin' }}>Admins</option>
+        </select>
+        <button type="submit" class="small">Filter</button>
+      </form>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>User</th><th>Plan &amp; Expiry</th><th>Today Usage</th><th>Telegram</th><th>Status</th><th></th></tr>
+          </thead>
+          <tbody>
+          {% for r in rows %}
+          {% set u = r.user %}{% set s = r.sub %}
+          <tr>
+            <td>
+              <div class="user-cell">
+                <span class="avatar md" style="background:{{ u.avatar_gradient }}">
+                  {% if u.avatar_url %}<img src="{{ u.avatar_url }}" alt="">{% else %}{{ u.initials }}{% endif %}
+                </span>
+                <div>
+                  <div>
+                    <strong>{{ u.display_name }}</strong>
+                    {% if u.is_admin %}<span class="pill admin">Admin</span>{% endif %}
+                    {% if u.is_vip %}<span class="pill vip">VIP</span>{% endif %}
+                  </div>
+                  <div class="sub-line">{{ u.email }}{% if u.phone %} · {{ u.phone }}{% endif %}</div>
+                </div>
+              </div>
+            </td>
+            <td>
+              <span class="pill {{ s.status }}">{{ s.plan_name }}</span>
+              {% if s.expires_at %}
+              <div class="sub-line">Ends {{ s.expires_at.strftime('%Y-%m-%d') }} ({{ s.days_left }}d)</div>
+              {% endif %}
+            </td>
+            <td style="min-width:130px">
+              <div style="font-size:13px">{{ r.today }} / {{ s.limit }}{% if s.bonus_today %} <span class="meta">(+{{ s.bonus_today }})</span>{% endif %}</div>
+              {% set pct = ((r.today / s.limit) * 100) if s.limit else 100 %}
+              <div class="meter {{ 'low' if pct >= 80 }}" style="height:6px;margin-top:4px"><span style="width:{{ [100, pct]|min|round|int }}%"></span></div>
+            </td>
+            <td>
+              {% if u.telegram_chat_id %}
+                <span class="pill teal">{{ '@' ~ u.telegram_username if u.telegram_username else 'Linked' }}</span>
+              {% else %}<span class="meta">—</span>{% endif %}
+            </td>
+            <td>
+              <span class="pill {{ 'active' if u.is_active else 'disabled' }}">{{ 'Active' if u.is_active else 'Disabled' }}</span>
+            </td>
+            <td style="text-align:right">
+              <a class="btn small secondary" href="{{ url_for('admin_user_detail', user_id=u.id) }}">Manage →</a>
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="6" class="empty">No users match your filter.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    {# ======================= SUBSCRIPTIONS & PAYMENTS ======================= #}
+    {% elif tab == 'payments' %}
+    <div class="card">
+      <h2>Pending Payment Approvals ({{ pending|length }})</h2>
+      <p class="sub">Approving a payment automatically activates the user's plan and notifies them on Telegram.</p>
+      {% if pending %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>#</th><th>User</th><th>Plan</th><th>Amount</th><th>Method &amp; Ref</th><th>Receipt</th><th>Action</th></tr></thead>
+          <tbody>
+          {% for p in pending %}
+          {% set u = u_map.get(p.user_id) %}{% set pl = plan_map.get(p.plan_id) %}
+          <tr>
+            <td>#{{ p.id }}</td>
+            <td>
+              {% if u %}
+              <a href="{{ url_for('admin_user_detail', user_id=u.id) }}"><strong>{{ u.display_name }}</strong></a>
+              <div class="sub-line">{{ u.email }}</div>
+              {% else %}User #{{ p.user_id }}{% endif %}
+            </td>
+            <td>{{ pl.name if pl else 'Custom' }}</td>
+            <td><strong>{{ settings.currency_symbol }}{{ '%.2f'|format(p.amount_usd) }}</strong></td>
+            <td>
+              <span class="pill muted">{{ p.method }}</span> <code>{{ p.reference or '-' }}</code>
+              {% if p.proof_note %}<div class="sub-line">{{ p.proof_note }}</div>{% endif %}
+            </td>
+            <td>
+              {% if p.proof_file %}<a class="btn xs secondary" target="_blank" href="{{ url_for('serve_receipt', filename=p.proof_file) }}">View receipt</a>{% else %}<span class="meta">—</span>{% endif %}
+            </td>
+            <td>
+              <div class="row" style="gap:6px">
+                <form method="post" action="{{ url_for('admin_approve_payment', payment_id=p.id) }}">
+                  <button class="xs success" type="submit">✓ Approve</button>
+                </form>
+                <form method="post" action="{{ url_for('admin_reject_payment', payment_id=p.id) }}">
+                  <button class="xs danger" type="submit" onclick="return confirm('Reject payment #{{ p.id }}?')">✕ Reject</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}<p class="empty">All caught up — no pending payment requests.</p>{% endif %}
+    </div>
+
+    <div class="card">
+      <h2>Record Manual Payment &amp; Activate Plan</h2>
+      <form method="post" action="{{ url_for('admin_manual_payment') }}" class="row" style="margin-top:12px">
+        <label>User
+          <select name="user_id" required>
+            {% for u in all_users %}<option value="{{ u.id }}">{{ u.email }} ({{ u.display_name }})</option>{% endfor %}
+          </select>
+        </label>
+        <label>Plan
+          <select name="plan_id" required>
+            {% for pl in plans %}<option value="{{ pl.id }}">{{ pl.name }} ({{ settings.currency_symbol }}{{ '%.2f'|format(pl.price_usd) }} / {{ pl.duration_days }}d)</option>{% endfor %}
+          </select>
+        </label>
+        <label>Amount ({{ settings.currency_symbol }})
+          <input type="number" step="0.01" min="0" name="amount_usd" value="9.99" required>
+        </label>
+        <label>Method
+          <select name="method">
+            <option value="khqr">KHQR</option><option value="bank">Bank Transfer</option>
+            <option value="paypal">PayPal</option><option value="crypto">Crypto / USDT</option>
+            <option value="cash">Cash</option><option value="admin">Admin Grant</option>
+          </select>
+        </label>
+        <label>Reference
+          <input type="text" name="reference" placeholder="Receipt / Txn ID">
+        </label>
+        <button type="submit" class="small">Record &amp; Activate</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:10px">
+        <h2 style="margin:0">Payment History</h2>
+        <a class="btn xs secondary" href="{{ url_for('admin_export_csv', kind='payments') }}">⬇ CSV</a>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>#</th><th>Date</th><th>User</th><th>Plan</th><th>Amount</th><th>Method / Ref</th><th>Status</th></tr></thead>
+          <tbody>
+          {% for p in ledger %}
+          {% set u = u_map.get(p.user_id) %}{% set pl = plan_map.get(p.plan_id) %}
+          <tr>
+            <td>#{{ p.id }}</td>
+            <td class="meta">{{ p.created_at.strftime('%Y-%m-%d %H:%M') if p.created_at }}</td>
+            <td>{{ u.email if u else p.user_id }}</td>
+            <td>{{ pl.name if pl else '—' }}</td>
+            <td><strong>{{ settings.currency_symbol }}{{ '%.2f'|format(p.amount_usd) }}</strong></td>
+            <td>{{ p.method }} · <code style="font-size:12px">{{ p.reference or '-' }}</code></td>
+            <td><span class="pill {{ p.status }}">{{ p.status }}</span></td>
+          </tr>
+          {% else %}
+          <tr><td colspan="7" class="empty">No payments recorded yet.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    {# ======================= PLANS MANAGEMENT ======================= #}
+    {% elif tab == 'plans' %}
+    <div class="card">
+      <h2>Subscription Plans</h2>
+      <p class="sub">Edit prices, daily limits, max resolution (720p / 1080p / 4K), and features shown on the Pricing page &amp; Telegram bot.</p>
+      <div class="stack">
+        {% for pl in plans %}
+        <form method="post" action="{{ url_for('admin_save_plan') }}" class="card" style="background:var(--surface-2);padding:16px">
+          <input type="hidden" name="plan_id" value="{{ pl.id }}">
+          <div class="row">
+            <label>Name <input type="text" name="name" value="{{ pl.name }}" required></label>
+            <label>Slug <input type="text" name="slug" value="{{ pl.slug }}" required></label>
+            <label>Price ({{ settings.currency_symbol }}) <input type="number" step="0.01" min="0" name="price_usd" value="{{ pl.price_usd }}" required></label>
+            <label>Duration (days) <input type="number" min="1" name="duration_days" value="{{ pl.duration_days }}" required></label>
+            <label>Daily Limit <input type="number" min="0" name="daily_limit" value="{{ pl.daily_limit }}" required></label>
+            <label>Max Resolution
+              <select name="max_resolution">
+                <option value="720" {{ 'selected' if pl.max_resolution==720 }}>720p HD</option>
+                <option value="1080" {{ 'selected' if pl.max_resolution==1080 }}>1080p Full HD</option>
+                <option value="1440" {{ 'selected' if pl.max_resolution==1440 }}>1440p 2K</option>
+                <option value="2160" {{ 'selected' if pl.max_resolution==2160 }}>2160p 4K UHD</option>
+              </select>
+            </label>
+            <label>Badge <input type="text" name="badge" value="{{ pl.badge or '' }}" placeholder="Popular / Best Value"></label>
+            <label>Order <input type="number" name="sort_order" value="{{ pl.sort_order }}"></label>
+          </div>
+          <div class="row" style="margin-top:10px">
+            <label>Description <input type="text" name="description" value="{{ pl.description or '' }}"></label>
+          </div>
+          <div class="row" style="margin-top:10px">
+            <label>Features (one per line)<textarea name="features">{{ pl.features or '' }}</textarea></label>
+          </div>
+          <div class="row" style="margin-top:10px;justify-content:space-between;align-items:center">
+            <div class="row" style="gap:16px">
+              <label class="inline"><input type="checkbox" name="allow_social_presets" {{ 'checked' if pl.allow_social_presets }}> Social Presets</label>
+              <label class="inline"><input type="checkbox" name="allow_audio_presets" {{ 'checked' if pl.allow_audio_presets }}> Audio Presets</label>
+              <label class="inline"><input type="checkbox" name="allow_telegram" {{ 'checked' if pl.allow_telegram }}> Telegram Bot</label>
+              <label class="inline"><input type="checkbox" name="is_active" {{ 'checked' if pl.is_active }}> Visible / Active</label>
+            </div>
+            <button type="submit" class="small">Save Plan</button>
+          </div>
+        </form>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Add New Plan</h2>
+      <form method="post" action="{{ url_for('admin_save_plan') }}" class="stack" style="margin-top:12px">
+        <div class="row">
+          <label>Name <input type="text" name="name" placeholder="e.g. Yearly Pro" required></label>
+          <label>Slug <input type="text" name="slug" placeholder="yearly-pro" required></label>
+          <label>Price ({{ settings.currency_symbol }}) <input type="number" step="0.01" min="0" name="price_usd" value="79.99" required></label>
+          <label>Duration (days) <input type="number" min="1" name="duration_days" value="365" required></label>
+          <label>Daily Limit <input type="number" min="1" name="daily_limit" value="150" required></label>
+          <label>Max Resolution
+            <select name="max_resolution">
+              <option value="720">720p</option><option value="1080">1080p</option><option value="2160" selected>4K UHD</option>
+            </select>
+          </label>
+          <label>Badge <input type="text" name="badge" placeholder="Save 30%"></label>
+          <label>Order <input type="number" name="sort_order" value="5"></label>
+        </div>
+        <label>Description <input type="text" name="description" placeholder="Short subtitle"></label>
+        <label>Features (one per line)<textarea name="features" placeholder="150 downloads/day&#10;4K UHD + All Presets"></textarea></label>
+        <div class="row" style="justify-content:space-between;align-items:center">
+          <div class="row" style="gap:16px">
+            <label class="inline"><input type="checkbox" name="allow_social_presets" checked> Social Presets</label>
+            <label class="inline"><input type="checkbox" name="allow_audio_presets" checked> Audio Presets</label>
+            <label class="inline"><input type="checkbox" name="allow_telegram" checked> Telegram Bot</label>
+            <label class="inline"><input type="checkbox" name="is_active" checked> Active</label>
+          </div>
+          <button type="submit" class="small">+ Create Plan</button>
+        </div>
+      </form>
+    </div>
+
+    {# ======================= PROMO CODES ======================= #}
+    {% elif tab == 'promos' %}
+    <div class="card">
+      <h2>Create Promo / Voucher Code</h2>
+      <p class="sub">Users can redeem codes on the Pricing page or in Telegram with <code>/redeem CODE</code>.</p>
+      <form method="post" action="{{ url_for('admin_create_promo') }}" class="row">
+        <label>Code <input type="text" name="code" placeholder="WELCOME50" required></label>
+        <label>Reward Type
+          <select name="kind">
+            <option value="credits">Bonus Credits Today</option>
+            <option value="days">Free Plan Days</option>
+            <option value="discount">Checkout Discount (%)</option>
+          </select>
+        </label>
+        <label>Value (credits / days / %) <input type="number" min="1" name="value" value="10" required></label>
+        <label>Plan (if Free Days)
+          <select name="plan_id">
+            <option value="">Default paid plan</option>
+            {% for pl in plans %}<option value="{{ pl.id }}">{{ pl.name }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Max Uses <input type="number" min="1" name="max_uses" value="100" required></label>
+        <label>Expires in (days, 0=never) <input type="number" min="0" name="expires_days" value="30"></label>
+        <button type="submit" class="small">Create Code</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>Active &amp; Past Promo Codes</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Code</th><th>Type</th><th>Value</th><th>Uses</th><th>Expires</th><th>Status</th><th></th></tr></thead>
+          <tbody>
+          {% for pr in promos %}
+          <tr>
+            <td><strong><code>{{ pr.code }}</code></strong></td>
+            <td>{{ pr.kind }}</td>
+            <td>{{ pr.value }}{{ '%' if pr.kind=='discount' else (' days' if pr.kind=='days' else ' credits') }}</td>
+            <td>{{ pr.used_count }} / {{ pr.max_uses }}</td>
+            <td class="meta">{{ pr.expires_at.strftime('%Y-%m-%d') if pr.expires_at else 'Never' }}</td>
+            <td><span class="pill {{ 'active' if pr.is_active else 'disabled' }}">{{ 'Active' if pr.is_active else 'Paused' }}</span></td>
+            <td>
+              <form method="post" action="{{ url_for('admin_toggle_promo', promo_id=pr.id) }}">
+                <button class="xs secondary" type="submit">{{ 'Pause' if pr.is_active else 'Enable' }}</button>
+              </form>
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="7" class="empty">No promo codes yet.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    {# ======================= DAILY CONTROLLER ======================= #}
+    {% elif tab == 'daily' %}
+    <div class="card">
+      <h2>Daily Traffic &amp; Quota Controller</h2>
+      <p class="sub">Control system-wide download capacity, trial/free defaults, and concurrency guards in real time.</p>
+      <div class="credits" style="margin-bottom:18px">
+        <div class="credits-head">
+          <span>System Downloads Today (UTC)</span>
+          <span><strong>{{ dl_today }}</strong> / {{ settings.global_daily_cap if settings.global_daily_cap else '∞' }}</span>
+        </div>
+        {% if settings.global_daily_cap %}
+        {% set gpct = [100, ((dl_today / settings.global_daily_cap) * 100)]|min|round|int %}
+        <div class="meter {{ 'low' if gpct >= 80 }}"><span style="width:{{ gpct }}%"></span></div>
+        {% endif %}
+      </div>
+
+      <form method="post" action="{{ url_for('admin_settings') }}" class="stack">
+        <input type="hidden" name="tab" value="daily">
+        <input type="hidden" name="has_maintenance_mode" value="1">
+        <input type="hidden" name="has_allow_registration" value="1">
+        <div class="row">
+          <label>Free Trial Days <input type="number" min="0" name="free_trial_days" value="{{ settings.free_trial_days }}"></label>
+          <label>Trial Daily Limit <input type="number" min="0" name="free_trial_daily_limit" value="{{ settings.free_trial_daily_limit }}"></label>
+          <label>Post-Trial Free Limit <input type="number" min="0" name="expired_daily_limit" value="{{ settings.expired_daily_limit }}"></label>
+          <label>VIP Fallback Limit <input type="number" min="0" name="vip_daily_limit" value="{{ settings.vip_daily_limit }}"></label>
+        </div>
+        <div class="row">
+          <label>Global Daily Cap (0 = unlimited) <input type="number" min="0" name="global_daily_cap" value="{{ settings.global_daily_cap }}"></label>
+          <label>Max Concurrent Jobs / User <input type="number" min="1" name="max_concurrent_user_jobs" value="{{ settings.max_concurrent_user_jobs }}"></label>
+          <label>Announcement Banner <input type="text" name="announcement" value="{{ settings.announcement }}" placeholder="Optional message shown to all users"></label>
+        </div>
+        <div class="row" style="justify-content:space-between;align-items:center">
+          <div class="row" style="gap:18px">
+            <label class="inline"><input type="checkbox" name="maintenance_mode" {{ 'checked' if settings.maintenance_mode }}> 🛠️ Maintenance Mode (pause downloads)</label>
+            <label class="inline"><input type="checkbox" name="allow_registration" {{ 'checked' if settings.allow_registration }}> Allow New Registrations</label>
+          </div>
+          <button type="submit" class="small">Apply Daily Controls</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2>Boost User Credits Today</h2>
+        <p class="sub">Grant one-day bonus credits without changing a user's plan.</p>
+        <form method="post" id="boost-form" action="{{ url_for('admin_user_bonus', user_id=all_users[0].id if all_users else 0) }}" class="row" onsubmit="this.action='/admin/users/'+document.getElementById('boost-uid').value+'/bonus'">
+          <input type="hidden" name="tab" value="daily">
+          <label>User
+            <select id="boost-uid" required>
+              {% for u in all_users %}<option value="{{ u.id }}">{{ u.email }} ({{ u.display_name }})</option>{% endfor %}
+            </select>
+          </label>
+          <label>Bonus Credits <input type="number" min="1" name="amount" value="10" required></label>
+          <button type="submit" class="small">+ Grant Today</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>Top Consumers Today</h2>
+        {% if consumers %}
+        <table>
+          <thead><tr><th>User</th><th>Plan</th><th>Today</th></tr></thead>
+          <tbody>
+          {% for c in consumers %}
+          <tr>
+            <td><a href="{{ url_for('admin_user_detail', user_id=c.user.id) }}">{{ c.user.display_name }}</a></td>
+            <td><span class="pill {{ c.sub.status }}">{{ c.sub.plan_name }}</span></td>
+            <td><strong>{{ c.used }}</strong> / {{ c.sub.limit }}</td>
+          </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        {% else %}<p class="empty">No downloads recorded yet today.</p>{% endif %}
+      </div>
+    </div>
+
+    {# ======================= JOBS & QUEUE ======================= #}
+    {% elif tab == 'jobs' %}
+    <div class="card">
+      <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:14px">
+        <div>
+          <h2 style="margin:0">Jobs &amp; Queue Monitor</h2>
+          <p class="sub" style="margin:0">Inspect, retry failed jobs, or cancel stuck jobs.</p>
+        </div>
+        <div class="row" style="gap:6px">
+          {% for f_key, f_lbl in [('all','All'), ('active','Active'), ('done','Done'), ('failed','Failed')] %}
+          <a class="btn xs {{ '' if jflt==f_key else 'secondary' }}" href="{{ url_for('admin_dashboard', tab='jobs', jflt=f_key) }}">{{ f_lbl }}</a>
+          {% endfor %}
+          <a class="btn xs secondary" href="{{ url_for('admin_export_csv', kind='jobs') }}">⬇ CSV</a>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>#</th><th>User</th><th>Title / URL</th><th>Quality</th><th>Src</th><th>Status</th><th>Time</th><th>Action</th></tr></thead>
+          <tbody>
+          {% for j in jobs %}
+          {% set u = u_map.get(j.user_id) %}
+          <tr>
+            <td>#{{ j.id }}</td>
+            <td>{{ u.email if u else j.user_id }}</td>
+            <td class="truncate" title="{{ j.title or j.youtube_url }}">{{ j.title or j.youtube_url }}{% if j.error_message %}<div class="sub-line" style="color:#fca5a5">{{ j.error_message[:70] }}</div>{% endif %}</td>
+            <td><span class="meta">{{ quality_label(j.quality) }}</span></td>
+            <td><span class="pill muted">{{ j.source or 'web' }}</span></td>
+            <td><span class="pill {{ j.status }}">{{ j.status }} {{ (j.progress ~ '%') if j.status not in ('done','failed') }}</span></td>
+            <td class="meta">{{ j.created_at.strftime('%m-%d %H:%M') if j.created_at }}</td>
+            <td>
+              {% if j.status == 'failed' %}
+              <form method="post" action="{{ url_for('admin_retry_job', job_id=j.id) }}"><button class="xs secondary" type="submit">↻ Retry</button></form>
+              {% elif j.status in ('queued','preparing','downloading','converting','merging') %}
+              <form method="post" action="{{ url_for('admin_cancel_job', job_id=j.id) }}"><button class="xs danger" type="submit">Cancel</button></form>
+              {% else %}<span class="meta">—</span>{% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="8" class="empty">No jobs found.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    {# ======================= SERVICES & SMART STORAGE ======================= #}
+    {% elif tab == 'services' %}
+    <div class="card">
+      <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:14px">
+        <div>
+          <h2 style="margin:0">Services Health</h2>
+          <p class="sub" style="margin:0">Live status of database, broker, transcoder, and Telegram bot.</p>
+        </div>
+        <a class="btn small secondary" href="{{ url_for('admin_dashboard', tab='services') }}">🔄 Re-check</a>
+      </div>
+      <div class="grid-2">
+        {% for key, title in [('postgres','PostgreSQL Database'), ('rabbitmq','RabbitMQ Queue & Workers'), ('ffmpeg','FFmpeg Transcoder'), ('telegram','Telegram Bot API')] %}
+        {% set s = health[key] %}
+        <div class="svc-card">
+          <span class="svc-dot {{ '' if s.ok else 'down' }}"></span>
+          <div>
+            <strong>{{ title }}</strong>
+            <div class="meta">{{ s.detail }}</div>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Smart Storage Management</h2>
+      <p class="sub">Safely purge old downloaded media files while keeping user avatars, payment receipts, and active jobs intact.</p>
+      <div class="kpi-grid" style="margin-bottom:16px">
+        <div class="kpi"><span class="k-label">Cached Media Files</span><span class="k-val">{{ health.storage.file_count }}</span></div>
+        <div class="kpi"><span class="k-label">Downloads Folder</span><span class="k-val">{{ health.storage.used_mb }} MB</span></div>
+        <div class="kpi"><span class="k-label">Disk Free</span><span class="k-val">{{ health.storage.free_gb }} GB</span><span class="k-sub">of {{ health.storage.total_gb }} GB</span></div>
+        <div class="kpi"><span class="k-label">Oldest File</span><span class="k-val" style="font-size:17px">{{ health.storage.oldest }}</span></div>
+      </div>
+      <form method="post" action="{{ url_for('admin_storage_cleanup') }}" class="row">
+        <label style="max-width:260px">Delete media older than (hours)
+          <input type="number" min="0" name="hours" value="{{ settings.auto_cleanup_hours }}">
+        </label>
+        <button type="submit" class="small danger" onclick="return confirm('Delete downloaded media older than the chosen hours?')">🧹 Clean Storage Now</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>Recent Admin Audit Log</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Time (UTC)</th><th>Admin</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead>
+          <tbody>
+          {% for a in audits %}
+          {% set act = a_map.get(a.actor_id) %}
+          <tr>
+            <td class="meta">{{ a.created_at.strftime('%Y-%m-%d %H:%M') if a.created_at }}</td>
+            <td>{{ act.email if act else 'System' }}</td>
+            <td><span class="pill muted">{{ a.action }}</span></td>
+            <td><code>{{ a.target or '-' }}</code></td>
+            <td class="meta">{{ a.detail or '' }}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="5" class="empty">No admin actions recorded yet.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    {# ======================= ALL SETTINGS ======================= #}
+    {% elif tab == 'settings' %}
+    <form method="post" action="{{ url_for('admin_settings') }}" enctype="multipart/form-data" class="stack">
+      <input type="hidden" name="tab" value="settings">
+      <div class="card">
+        <h2>Branding &amp; Support</h2>
+        <div class="stack" style="margin-top:12px">
+          <div class="row">
+            <label>Site Name <input type="text" name="site_name" value="{{ settings.site_name }}" required></label>
+            <label>Support Contact (Telegram / Email) <input type="text" name="support_contact" value="{{ settings.support_contact }}"></label>
+            <label>Currency Symbol <input type="text" name="currency_symbol" value="{{ settings.currency_symbol }}" style="max-width:120px"></label>
+          </div>
+          <label>Hero Tagline <input type="text" name="site_tagline" value="{{ settings.site_tagline }}"></label>
+          <label>Global Announcement Banner <input type="text" name="announcement" value="{{ settings.announcement }}" placeholder="Leave empty to hide"></label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Payment &amp; Billing Instructions</h2>
+        <p class="sub">Shown to users on the Pricing checkout modal and inside the Telegram bot when upgrading.</p>
+        <div class="stack">
+          <label>Bank / KHQR / Wallet Account Details<textarea name="bank_account_info">{{ settings.bank_account_info }}</textarea></label>
+          <label>Checkout Instructions<textarea name="payment_methods_note">{{ settings.payment_methods_note }}</textarea></label>
+          <div class="row" style="align-items:center">
+            <label>Payment QR Image URL <input type="text" name="payment_qr_url" value="{{ settings.payment_qr_url }}" placeholder="https://... or upload below"></label>
+            <label>Or Upload QR Image (PNG/JPG)<input type="file" name="payment_qr_file" accept="image/*"></label>
+          </div>
+          {% if settings.payment_qr_url %}
+          <div class="row" style="align-items:center">
+            <div class="qr-box" style="margin:0"><img src="{{ settings.payment_qr_url }}" alt="Payment QR" style="max-width:120px"></div>
+            <label class="inline"><input type="checkbox" name="remove_qr" value="1"> Remove current QR image</label>
+          </div>
+          {% endif %}
+          <label style="max-width:240px">Default Cleanup Retention (hours)<input type="number" min="1" name="auto_cleanup_hours" value="{{ settings.auto_cleanup_hours }}"></label>
+        </div>
+        <div style="margin-top:16px">
+          <button type="submit">Save All Settings</button>
+        </div>
+      </div>
+    </form>
+    {% endif %}
+  </main>
 </div>
 {% endblock %}

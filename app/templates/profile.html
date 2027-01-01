@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+{% block title %}Profile &amp; Billing · {{ site.site_name }}{% endblock %}
+{% block body %}
+<div class="container">
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for cat, msg in messages %}<div class="flash {{ cat }}">{{ msg }}</div>{% endfor %}
+  {% endwith %}
+
+  <div class="card">
+    <div class="row" style="align-items:center;justify-content:space-between;gap:18px">
+      <div class="row" style="align-items:center;gap:16px">
+        <span class="avatar xl" style="background:{{ user.avatar_gradient }}">
+          {% if user.avatar_url %}<img src="{{ user.avatar_url }}" alt="">{% else %}{{ user.initials }}{% endif %}
+        </span>
+        <div>
+          <h1 style="margin:0">{{ user.display_name }}</h1>
+          <div class="meta">{{ user.email }}</div>
+          <div class="row" style="gap:8px;margin-top:8px">
+            <span class="pill {{ sub.status }}">{{ sub.plan_name }}</span>
+            <span class="pill muted">{{ stats.done }} / {{ stats.total }} downloads completed</span>
+          </div>
+        </div>
+      </div>
+      <div class="row" style="gap:8px">
+        <a href="{{ url_for('pricing') }}" class="btn small">💎 Upgrade</a>
+        <a href="{{ url_for('logout') }}" class="btn small danger mobile-only">Sign Out</a>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <h2>Your Subscription</h2>
+      <div class="stack" style="margin-top:12px">
+        <div class="credits-head"><span>Current Plan</span><strong style="font-size:16px">{{ sub.plan_name }}</strong></div>
+        <div class="credits-head"><span>Daily Credit Limit</span><strong style="font-size:16px">{{ usage.remaining }} left ({{ usage.used }}/{{ usage.limit }})</strong></div>
+        <div class="credits-head"><span>Max Video Quality</span><strong style="font-size:16px">{{ '4K UHD' if sub.max_resolution >= 2160 else (sub.max_resolution ~ 'p') }}</strong></div>
+        <div class="credits-head"><span>Social &amp; Audio Presets</span><strong style="font-size:16px">{{ 'Unlocked' if sub.allow_social_presets else 'Upgrade to unlock' }}</strong></div>
+        <div class="credits-head"><span>Valid Until</span><strong style="font-size:16px">{% if sub.expires_at %}{{ sub.expires_at.strftime('%d %b %Y') }} ({{ sub.days_left }}d){% else %}No expiry{% endif %}</strong></div>
+      </div>
+      <hr>
+      <form method="post" action="{{ url_for('promo_redeem') }}" class="row">
+        <input type="text" name="code" placeholder="Redeem promo code" style="flex:1;text-transform:uppercase" required>
+        <button type="submit" class="small secondary">Redeem</button>
+      </form>
+    </div>
+
+    {% if tg_enabled %}
+    <div class="card tg-card" id="tg-card" data-linked="{{ 'true' if user.telegram_chat_id else 'false' }}" data-username="{{ user.telegram_username or '' }}">
+      <h2>✈️ Telegram Bot Integration</h2>
+      <p class="sub" id="tg-hint" style="margin-bottom:10px"></p>
+      <div style="margin-bottom:14px"><span id="tg-state" class="tg-state"></span></div>
+      <div class="row" style="gap:10px">
+        <button type="button" id="tg-connect" class="small">Connect Telegram</button>
+        <button type="button" id="tg-unlink" class="small danger" style="display:none">Disconnect</button>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <h2>Edit Profile &amp; Avatar</h2>
+      <p class="sub">Upload a profile photo or leave blank to use your automatic initials avatar.</p>
+      <form method="post" enctype="multipart/form-data" class="stack">
+        <input type="hidden" name="action" value="profile">
+        <label>Display Name <input type="text" name="full_name" value="{{ user.full_name or '' }}" placeholder="Your name"></label>
+        <label>Phone (optional) <input type="text" name="phone" value="{{ user.phone or '' }}" placeholder="+855 ..."></label>
+        <label>Upload Avatar Photo (PNG / JPG / WEBP) <input type="file" name="avatar_file" accept="image/*"></label>
+        <label>Or Avatar Image URL <input type="url" name="avatar_url" value="{{ user.avatar_url if user.avatar_url and user.avatar_url.startswith('http') else '' }}" placeholder="https://..."></label>
+        {% if user.avatar_url %}
+        <label class="inline"><input type="checkbox" name="remove_avatar" value="1"> Remove current photo (use initials)</label>
+        {% endif %}
+        <button type="submit" class="small">Save Profile</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>Change Password</h2>
+      <form method="post" class="stack" style="margin-top:12px">
+        <input type="hidden" name="action" value="password">
+        <label>Current Password <input type="password" name="current_password" required></label>
+        <label>New Password <input type="password" name="new_password" placeholder="At least 6 characters" required></label>
+        <button type="submit" class="small secondary">Update Password</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Billing &amp; Payment History</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Date</th><th>Plan</th><th>Amount</th><th>Method / Ref</th><th>Status</th><th>Note</th></tr></thead>
+        <tbody>
+        {% for p in payments %}
+        <tr>
+          <td class="meta">{{ p.created_at.strftime('%Y-%m-%d %H:%M') if p.created_at }}</td>
+          <td><strong>{{ p.plan }}</strong></td>
+          <td>{{ site.currency_symbol }}{{ '%.2f'|format(p.amount) }}</td>
+          <td>{{ p.method }} · <code>{{ p.reference or '-' }}</code></td>
+          <td><span class="pill {{ p.status }}">{{ p.status }}</span></td>
+          <td class="meta">{{ p.admin_note or '—' }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="empty">No billing records yet.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+const tgCard = document.getElementById('tg-card');
+if (tgCard) {
+  const stateEl = document.getElementById('tg-state');
+  const hintEl = document.getElementById('tg-hint');
+  const connectBtn = document.getElementById('tg-connect');
+  const unlinkBtn = document.getElementById('tg-unlink');
+  let tgTimer = null;
+
+  function renderTg(linked, username) {
+    stateEl.textContent = linked ? '● Connected' + (username ? ' as @' + username : '') : '○ Not connected';
+    stateEl.className = 'tg-state ' + (linked ? 'on' : 'off');
+    hintEl.textContent = linked
+      ? 'Share YouTube links directly to our Telegram bot and use /dashboard to track credits.'
+      : 'Link once to download straight from Telegram and receive completion alerts.';
+    connectBtn.style.display = linked ? 'none' : '';
+    unlinkBtn.style.display = linked ? '' : 'none';
+  }
+  renderTg(tgCard.dataset.linked === 'true', tgCard.dataset.username || null);
+
+  connectBtn.addEventListener('click', async () => {
+    connectBtn.disabled = true;
+    try {
+      const r = await fetch('/telegram/link', {method: 'POST'});
+      const j = await r.json();
+      if (!r.ok) { alert(j.error || 'Failed'); return; }
+      window.open(j.url, '_blank');
+      hintEl.innerHTML = `Waiting for you to tap <b>Start</b> in Telegram… — <a href="${j.url}" target="_blank">open link again</a>`;
+      clearInterval(tgTimer);
+      let n = 0;
+      tgTimer = setInterval(async () => {
+        if (++n > 300) return clearInterval(tgTimer);
+        try {
+          const s = await (await fetch('/telegram/status')).json();
+          if (s.linked) { clearInterval(tgTimer); renderTg(true, s.username); }
+        } catch (_) {}
+      }, 2000);
+    } finally { connectBtn.disabled = false; }
+  });
+
+  unlinkBtn.addEventListener('click', async () => {
+    if (!confirm('Disconnect Telegram from your account?')) return;
+    await fetch('/telegram/unlink', {method: 'POST'});
+    renderTg(false, null);
+  });
+}
+</script>
+{% endblock %}

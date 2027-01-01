@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% block title %}{{ target.display_name }} · Admin{% endblock %}
+{% block body %}
+<div class="container wide">
+  <div class="row" style="justify-content:space-between;align-items:center">
+    <a href="{{ url_for('admin_dashboard', tab='users') }}" class="btn small secondary">← Back to Users</a>
+    <span class="meta">User #{{ target.id }} · Joined {{ target.created_at.strftime('%Y-%m-%d') if target.created_at else '—' }}</span>
+  </div>
+
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for cat, msg in messages %}<div class="flash {{ cat }}">{{ msg }}</div>{% endfor %}
+  {% endwith %}
+
+  <div class="card">
+    <div class="row" style="align-items:center;gap:18px;justify-content:space-between">
+      <div class="row" style="align-items:center;gap:16px">
+        <span class="avatar xl" style="background:{{ target.avatar_gradient }}">
+          {% if target.avatar_url %}<img src="{{ target.avatar_url }}" alt="">{% else %}{{ target.initials }}{% endif %}
+        </span>
+        <div>
+          <h1 style="margin:0">{{ target.display_name }}</h1>
+          <div class="meta">{{ target.email }}{% if target.phone %} · {{ target.phone }}{% endif %}</div>
+          <div class="row" style="gap:8px;margin-top:8px">
+            <span class="pill {{ t_sub.status }}">{{ t_sub.plan_name }}</span>
+            <span class="pill {{ 'active' if target.is_active else 'disabled' }}">{{ 'Active' if target.is_active else 'Disabled' }}</span>
+            {% if target.is_vip %}<span class="pill vip">VIP</span>{% endif %}
+            {% if target.is_admin %}<span class="pill admin">Admin</span>{% endif %}
+            {% if target.telegram_chat_id %}<span class="pill teal">✈️ {{ '@' ~ target.telegram_username if target.telegram_username else 'Telegram Linked' }}</span>{% endif %}
+          </div>
+        </div>
+      </div>
+      <div class="kpi" style="min-width:210px">
+        <span class="k-label">Usage Today</span>
+        <span class="k-val">{{ t_today }} / {{ t_sub.limit }}</span>
+        <span class="k-sub">{% if t_sub.expires_at %}Plan ends {{ t_sub.expires_at.strftime('%Y-%m-%d') }} ({{ t_sub.days_left }}d){% else %}No expiry set{% endif %}</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <h2>Profile &amp; Access</h2>
+      <form method="post" enctype="multipart/form-data" class="stack" style="margin-top:12px">
+        <input type="hidden" name="action" value="profile">
+        <div class="row">
+          <label>Full Name <input type="text" name="full_name" value="{{ target.full_name or '' }}"></label>
+          <label>Phone <input type="text" name="phone" value="{{ target.phone or '' }}"></label>
+        </div>
+        <div class="row">
+          <label>Avatar URL <input type="text" name="avatar_url" value="{{ target.avatar_url or '' }}" placeholder="Optional image URL"></label>
+          <label>Upload Avatar <input type="file" name="avatar_file" accept="image/*"></label>
+        </div>
+        {% if target.avatar_url %}
+        <label class="inline"><input type="checkbox" name="remove_avatar" value="1"> Remove avatar (revert to initials)</label>
+        {% endif %}
+        <label>Custom Daily Limit (leave empty to use Plan limit)
+          <input type="number" min="0" name="daily_limit" value="{{ target.daily_limit if target.daily_limit is not none }}">
+        </label>
+        <label>Internal Admin Notes <textarea name="notes">{{ target.notes or '' }}</textarea></label>
+        <div class="row" style="gap:16px">
+          <label class="inline"><input type="checkbox" name="is_vip" {{ 'checked' if target.is_vip }}> VIP</label>
+          <label class="inline"><input type="checkbox" name="is_admin" {{ 'checked' if target.is_admin }} {{ 'disabled' if target.id == me.id }}> Admin</label>
+          <label class="inline"><input type="checkbox" name="is_active" {{ 'checked' if target.is_active }} {{ 'disabled' if target.id == me.id }}> Active Account</label>
+        </div>
+        <button type="submit" class="small">Save Profile</button>
+      </form>
+    </div>
+
+    <div class="stack">
+      <div class="card">
+        <h2>Subscription Control</h2>
+        <p class="sub">Assign or extend a plan. Extending adds days onto an active plan's expiry.</p>
+        <form method="post" class="stack">
+          <input type="hidden" name="action" value="subscription">
+          <div class="row">
+            <label>Plan
+              <select name="plan_id">
+                {% for pl in plans %}
+                <option value="{{ pl.id }}" {{ 'selected' if target.plan_id == pl.id }}>{{ pl.name }} ({{ pl.daily_limit }}/day · {{ site.currency_symbol }}{{ '%.2f'|format(pl.price_usd) }})</option>
+                {% endfor %}
+                <option value="none">— Remove Subscription —</option>
+              </select>
+            </label>
+            <label>Days (blank = plan default)
+              <input type="number" min="1" name="days" placeholder="30">
+            </label>
+          </div>
+          <label class="inline"><input type="checkbox" name="notify" checked> Notify user on Telegram</label>
+          <button type="submit" class="small success">Activate / Extend Subscription</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>Quick Actions</h2>
+        <div class="stack" style="margin-top:10px">
+          <form method="post" class="row">
+            <input type="hidden" name="action" value="bonus">
+            <label>Bonus Credits Today <input type="number" min="1" name="amount" value="10" required></label>
+            <button type="submit" class="small">+ Add Credits</button>
+          </form>
+          <form method="post" class="row">
+            <input type="hidden" name="action" value="reset_password">
+            <label>Reset Password <input type="password" name="new_password" placeholder="Min 6 characters" required></label>
+            <button type="submit" class="small secondary">Reset Password</button>
+          </form>
+          {% if target.telegram_chat_id %}
+          <form method="post">
+            <input type="hidden" name="action" value="unlink_telegram">
+            <button type="submit" class="small danger" onclick="return confirm('Disconnect Telegram from this user?')">🔌 Unlink Telegram (@{{ target.telegram_username or target.telegram_chat_id }})</button>
+          </form>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <h2>Payment History ({{ payments|length }})</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Date</th><th>Plan</th><th>Amount</th><th>Ref</th><th>Status</th></tr></thead>
+          <tbody>
+          {% for p in payments %}
+          <tr>
+            <td class="meta">{{ p.created_at.strftime('%Y-%m-%d') if p.created_at }}</td>
+            <td>{{ plan_map[p.plan_id].name if p.plan_id in plan_map else '—' }}</td>
+            <td>{{ site.currency_symbol }}{{ '%.2f'|format(p.amount_usd) }}</td>
+            <td><code>{{ p.reference or '-' }}</code></td>
+            <td><span class="pill {{ p.status }}">{{ p.status }}</span></td>
+          </tr>
+          {% else %}<tr><td colspan="5" class="empty">No payments.</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Recent Downloads ({{ jobs|length }})</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Date</th><th>Title</th><th>Quality</th><th>Status</th></tr></thead>
+          <tbody>
+          {% for j in jobs %}
+          <tr>
+            <td class="meta">{{ j.created_at.strftime('%m-%d %H:%M') if j.created_at }}</td>
+            <td class="truncate">{{ j.title or j.youtube_url }}</td>
+            <td class="meta">{{ quality_label(j.quality) }}</td>
+            <td><span class="pill {{ j.status }}">{{ j.status }}</span></td>
+          </tr>
+          {% else %}<tr><td colspan="4" class="empty">No downloads yet.</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

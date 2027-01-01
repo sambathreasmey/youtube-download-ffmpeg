@@ -1,19 +1,20 @@
 {% extends "base.html" %}
-{% block title %}Register · YT Downloader{% endblock %}
+{% block title %}Create Account · {{ site.site_name }}{% endblock %}
 {% block body %}
 <div class="center-screen">
   <div class="card auth-card">
-    <h2>Create account</h2>
-    <p class="sub">Start with a free trial and daily credits.</p>
+    <h2>Create your account</h2>
+    <p class="sub">Includes a {{ site.free_trial_days }}-day free trial with {{ site.free_trial_daily_limit }} downloads per day.</p>
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% for cat, msg in messages %}<div class="flash {{ cat }}">{{ msg }}</div>{% endfor %}
     {% endwith %}
     <form method="post">
+      <label>Full Name <input type="text" name="full_name" placeholder="Your name" required></label>
       <label>Email <input type="email" name="email" placeholder="you@example.com" required></label>
-      <label>Password <input type="password" name="password" placeholder="Choose a password" required></label>
-      <button type="submit">Create account</button>
+      <label>Password <input type="password" name="password" placeholder="At least 6 characters" required></label>
+      <button type="submit">Create Free Account</button>
     </form>
-    <p class="auth-foot">Already registered? <a href="{{ url_for('login') }}">Sign in</a></p>
+    <p class="auth-foot">Already have an account? <a href="{{ url_for('login') }}">Sign in</a></p>
   </div>
 </div>
 {% endblock %}

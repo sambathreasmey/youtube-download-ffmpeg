@@ -1,19 +1,19 @@
 {% extends "base.html" %}
-{% block title %}Login · YT Downloader{% endblock %}
+{% block title %}Sign In · {{ site.site_name }}{% endblock %}
 {% block body %}
 <div class="center-screen">
   <div class="card auth-card">
     <h2>Welcome back</h2>
-    <p class="sub">Sign in to start downloading.</p>
+    <p class="sub">Sign in to {{ site.site_name }} to download videos &amp; manage your subscription.</p>
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% for cat, msg in messages %}<div class="flash {{ cat }}">{{ msg }}</div>{% endfor %}
     {% endwith %}
     <form method="post">
       <label>Email <input type="email" name="email" placeholder="you@example.com" required></label>
       <label>Password <input type="password" name="password" placeholder="••••••••" required></label>
-      <button type="submit">Sign in</button>
+      <button type="submit">Sign In</button>
     </form>
-    <p class="auth-foot">Don't have an account? <a href="{{ url_for('register') }}">Register</a></p>
+    <p class="auth-foot">New here? <a href="{{ url_for('register') }}">Start your {{ site.free_trial_days }}-day free trial</a></p>
   </div>
 </div>
 {% endblock %}

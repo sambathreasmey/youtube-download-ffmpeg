@@ -1,28 +1,64 @@
 {% extends "base.html" %}
-{% block title %}YT Downloader{% endblock %}
+{% block title %}{{ site.site_name }} · YouTube Video &amp; Audio Downloader{% endblock %}
 {% block body %}
 <div class="container">
   <div class="hero">
-    <h1>Download any video or audio</h1>
-    <p>Paste a YouTube link, pick a quality, done.</p>
+    <h1>{{ site.site_name }}</h1>
+    <p>{{ site.site_tagline }}</p>
   </div>
 
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for cat, msg in messages %}<div class="flash {{ cat }}">{{ msg }}</div>{% endfor %}
+  {% endwith %}
+
   {% if user %}
-  {% if usage %}
+  {% if usage and sub %}
   <div class="card credits" id="credit"
-       data-used="{{ usage.used }}" data-limit="{{ usage.limit }}">
-    <div class="credits-head">
-      <span>Daily credits</span>
-      <span><strong id="credit-remaining">{{ usage.remaining }}</strong> left · <span id="credit-used">{{ usage.used }}</span> / {{ usage.limit }} used today</span>
+       data-used="{{ usage.used }}" data-limit="{{ usage.limit }}"
+       data-max-res="{{ sub.max_resolution }}"
+       data-social="{{ 'true' if sub.allow_social_presets else 'false' }}"
+       data-audio="{{ 'true' if sub.allow_audio_presets else 'false' }}"
+       data-admin="{{ 'true' if user.is_admin else 'false' }}">
+    <div class="credits-top">
+      <div class="credits-plan">
+        <span class="pill {{ sub.status }}">{{ sub.plan_name }}</span>
+        <span class="meta">
+          Up to <strong>{{ '4K UHD' if sub.max_resolution >= 2160 else (sub.max_resolution ~ 'p') }}</strong>
+          {% if sub.expires_at %} · {{ sub.days_left }}d left{% endif %}
+        </span>
+      </div>
+      <div class="credits-count">
+        <span><strong id="credit-remaining">{{ usage.remaining }}</strong> left <span class="meta">· <span id="credit-used">{{ usage.used }}</span>/{{ usage.limit }}</span></span>
+        {% if not sub.is_paid or usage.remaining <= 2 %}
+        <a href="{{ url_for('pricing') }}" class="btn xs">⚡ Upgrade</a>
+        {% endif %}
+      </div>
     </div>
     <div class="meter" id="credit-meter"><span></span></div>
   </div>
   {% endif %}
 
+  {% if tg_enabled and not user.telegram_chat_id %}
+  <div class="card tg-card" id="tg-card" data-linked="false" data-username="">
+    <div class="tg-head">
+      <strong>✈️ Download via Telegram</strong>
+      <span id="tg-state" class="tg-state off">○ Not connected</span>
+    </div>
+    <p class="sub" id="tg-hint" style="margin:6px 0 12px">Link once, share YouTube links straight to our bot &amp; get instant delivery.</p>
+    <div class="tg-actions">
+      <button type="button" id="tg-connect" class="small">Connect Telegram</button>
+      <button type="button" id="tg-unlink" class="small secondary" style="display:none">Disconnect</button>
+    </div>
+  </div>
+  {% endif %}
+
   <div class="card">
-    <form id="url-form" class="input-big">
-      <input type="text" id="url" placeholder="Paste YouTube URL…" required>
-      <button type="submit" id="formats-btn">Get formats</button>
+    <form id="url-form" class="url-form">
+      <div class="url-input-wrap">
+        <input type="url" id="url" inputmode="url" autocomplete="off" placeholder="Paste YouTube link (Video, Shorts, Music)…" required>
+        <button type="button" id="paste-btn" class="paste-inline" title="Paste from clipboard">📋 Paste</button>
+      </div>
+      <button type="submit" id="formats-btn" class="url-submit">Get Formats</button>
     </form>
 
     <div id="preview" class="preview-wrapper" style="display:none; margin-top:18px;">
@@ -34,13 +70,14 @@
                 referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
       </div>
     </div>
+    <div id="video-meta" class="meta" style="margin-top:10px;display:none"></div>
   </div>
 
   <div class="card" id="formats-card" style="display:none;">
     <div class="tabs" id="tabs">
-      <button type="button" class="tab active" data-tab="presets">Best &amp; Social</button>
-      <button type="button" class="tab" data-tab="video">Video</button>
-      <button type="button" class="tab" data-tab="audio">Audio</button>
+      <button type="button" class="tab active" data-tab="presets">🏆 Best &amp; Social</button>
+      <button type="button" class="tab" data-tab="video">🎬 Video</button>
+      <button type="button" class="tab" data-tab="audio">🎵 Audio</button>
     </div>
     <div id="formats"></div>
   </div>
@@ -65,19 +102,47 @@
     <p class="sub" id="job-text" style="margin:10px 0 0">Waiting…</p>
     <div class="dl-link" id="job-link"></div>
   </div>
+
+  {% if recent %}
+  <div class="card">
+    <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:10px">
+      <h2 style="margin:0">Recent Downloads</h2>
+      <a href="{{ url_for('history') }}" class="meta">View all →</a>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <tbody>
+        {% for r in recent %}
+        <tr>
+          <td class="truncate">{{ r.title }}</td>
+          <td class="meta">{{ r.quality }}</td>
+          <td><span class="pill {{ r.status }}">{{ r.status }}</span></td>
+          <td style="text-align:right">
+            {% if r.download_url %}<a class="btn xs secondary" href="{{ r.download_url }}">⬇ File</a>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
   {% else %}
-  <div class="card" style="text-align:center">
-    <h2>Sign in to start</h2>
-    <p class="sub">You need an account to download.</p>
-    <a class="btn" href="{{ url_for('login') }}">Login</a>
-    <a class="btn secondary" style="background:var(--surface-2);border:1px solid var(--border)" href="{{ url_for('register') }}">Register</a>
+  <div class="card" style="text-align:center;padding:34px 24px">
+    <h2>Start downloading in 4K &amp; Studio Audio</h2>
+    <p class="sub">Sign up for a {{ site.free_trial_days }}-day free trial with {{ site.free_trial_daily_limit }} daily downloads, social presets, and Telegram bot support.</p>
+    <div class="row" style="justify-content:center;gap:12px">
+      <a class="btn" href="{{ url_for('register') }}">Start Free Trial</a>
+      <a class="btn secondary" href="{{ url_for('pricing') }}">View Plans</a>
+      <a class="btn secondary" href="{{ url_for('login') }}">Sign In</a>
+    </div>
   </div>
   {% endif %}
 </div>
 
 <script>
 const form = document.getElementById('url-form');
-
 if (form) {
   const formatsCard = document.getElementById('formats-card');
   const formatsDiv = document.getElementById('formats');
@@ -85,20 +150,70 @@ if (form) {
   const jobText = document.getElementById('job-text');
   const jobPill = document.getElementById('job-pill');
   const jobMeter = document.querySelector('#job-meter > span');
+  const jobMeterEl = document.getElementById('job-meter');
+  const jobPct = document.getElementById('job-pct');
+  const jobElapsed = document.getElementById('job-elapsed');
   const jobLink = document.getElementById('job-link');
   const previewBox = document.getElementById('preview');
+  const videoMeta = document.getElementById('video-meta');
   const ytFrame = document.getElementById('yt-frame');
   const thumbImg = document.getElementById('yt-thumb');
   const playerContainer = document.getElementById('player-container');
   const playOverlay = document.getElementById('play-overlay');
   const formatsBtn = document.getElementById('formats-btn');
   const creditBox = document.getElementById('credit');
+  const pasteBtn = document.getElementById('paste-btn');
 
-  let allFormats = [];
-  let allPresets = [];
-  let allAudioPresets = [];
-  let currentTab = 'presets';
-  let currentUrl = '';
+  let allFormats = [], allPresets = [], allAudioPresets = [];
+  let currentTab = 'presets', currentUrl = '';
+
+  const isAdmin = creditBox && creditBox.dataset.admin === 'true';
+  const maxRes = creditBox ? parseInt(creditBox.dataset.maxRes || '2160') : 2160;
+  const allowSocial = !creditBox || creditBox.dataset.social === 'true';
+  const allowAudio = !creditBox || creditBox.dataset.audio === 'true';
+
+  if (pasteBtn && navigator.clipboard) {
+    pasteBtn.addEventListener('click', async () => {
+      try {
+        const txt = await navigator.clipboard.readText();
+        if (txt) document.getElementById('url').value = txt;
+      } catch (_) {}
+    });
+  }
+
+  // ---- Telegram quick connect ----
+  const tgCard = document.getElementById('tg-card');
+  if (tgCard) {
+    const stateEl = document.getElementById('tg-state');
+    const hintEl = document.getElementById('tg-hint');
+    const connectBtn = document.getElementById('tg-connect');
+    let tgTimer = null;
+    connectBtn.addEventListener('click', async () => {
+      connectBtn.disabled = true;
+      try {
+        const r = await fetch('/telegram/link', {method: 'POST'});
+        const j = await r.json();
+        if (!r.ok) { alert(j.error || 'Failed'); return; }
+        window.open(j.url, '_blank');
+        hintEl.innerHTML = `Waiting for you to tap <b>Start</b> in Telegram… — <a href="${esc(j.url)}" target="_blank">open link again</a>`;
+        clearInterval(tgTimer);
+        let n = 0;
+        tgTimer = setInterval(async () => {
+          if (++n > 300) return clearInterval(tgTimer);
+          try {
+            const s = await (await fetch('/telegram/status')).json();
+            if (s.linked) {
+              clearInterval(tgTimer);
+              stateEl.textContent = '● Connected' + (s.username ? ' as @' + s.username : '');
+              stateEl.className = 'tg-state on';
+              hintEl.textContent = 'Connected! Share any YouTube link to our bot or type /dashboard.';
+              connectBtn.style.display = 'none';
+            }
+          } catch (_) {}
+        }, 2000);
+      } finally { connectBtn.disabled = false; }
+    });
+  }
 
   // ---- credits meter ----
   function renderCredits() {
@@ -122,9 +237,8 @@ if (form) {
       const u = new URL(url);
       if (u.hostname.includes('youtu.be')) return u.pathname.slice(1);
       if (u.searchParams.get('v')) return u.searchParams.get('v');
-      const parts = u.pathname.split('/');
-      const embedIndex = parts.indexOf('embed');
-      if (embedIndex !== -1 && parts[embedIndex + 1]) return parts[embedIndex + 1];
+      const parts = u.pathname.split('/').filter(Boolean);
+      if (parts.length >= 2 && ['shorts','embed','live','v'].includes(parts[0])) return parts[1];
     } catch (_) {}
     return null;
   }
@@ -149,7 +263,6 @@ if (form) {
     return label;
   }
 
-  // ---- preview ----
   playOverlay.addEventListener('click', () => {
     playOverlay.style.display = 'none';
     thumbImg.style.display = 'none';
@@ -157,23 +270,33 @@ if (form) {
     if (!ytFrame.src.includes('autoplay=1')) ytFrame.src += "?autoplay=1";
   });
 
-  // ---- tabs ----
   document.querySelectorAll('#tabs .tab').forEach(t => t.addEventListener('click', () => {
     currentTab = t.dataset.tab;
     document.querySelectorAll('#tabs .tab').forEach(x => x.classList.toggle('active', x === t));
     renderFormats();
   }));
 
+  const PRESET_HEIGHT = {best: 2160, youtube: 1080, vertical: 1080, ig_feed: 1080, square: 1080, x_facebook: 720, whatsapp: 480};
+
   function presetItem(p, prefix, isAudio) {
+    let locked = false;
+    if (!isAdmin) {
+      if (isAudio && !allowAudio) locked = true;
+      if (!isAudio && p.key !== 'best' && !allowSocial) locked = true;
+      if (!isAudio && (PRESET_HEIGHT[p.key] || 0) > maxRes) locked = true;
+    }
     const item = document.createElement('div');
-    item.className = 'format-item';
+    item.className = 'format-item' + (locked ? ' locked' : '');
     item.innerHTML = `
       <div class="format-main">
         <span class="format-title">${esc(p.label)}</span>
         <span class="badge ${isAudio ? 'audio' : ''}">${esc(p.badge)}</span>
+        ${locked ? '<span class="pill trial">🔒 Pro Plan</span>' : ''}
         <span class="meta" style="flex-basis:100%">${esc(p.desc)}</span>
       </div>
-      <button class="dl-btn small" data-quality="${prefix}${esc(p.key)}" data-is-audio="${isAudio}">Download ${isAudio ? 'audio' : 'video'}</button>`;
+      ${locked
+        ? '<a class="btn small secondary" href="/pricing">Upgrade</a>'
+        : `<button class="dl-btn small" data-quality="${prefix}${esc(p.key)}" data-is-audio="${isAudio}">Download ${isAudio ? 'audio' : 'video'}</button>`}`;
     return item;
   }
 
@@ -189,17 +312,13 @@ if (form) {
   function renderAudio() {
     const wrap = document.createElement('div');
     wrap.className = 'format-list';
-    const h1 = document.createElement('div');
-    h1.className = 'meta';
-    h1.textContent = 'Convert to';
+    const h1 = document.createElement('div'); h1.className = 'meta'; h1.textContent = 'Convert to';
     wrap.appendChild(h1);
     allAudioPresets.forEach(p => wrap.appendChild(presetItem(p, 'apreset:', true)));
 
     const streams = allFormats.filter(f => f.best_for === 'audio');
     if (streams.length) {
-      const h2 = document.createElement('div');
-      h2.className = 'meta';
-      h2.style.marginTop = '10px';
+      const h2 = document.createElement('div'); h2.className = 'meta'; h2.style.marginTop = '10px';
       h2.textContent = 'Or pick a specific source stream (saved as MP3)';
       wrap.appendChild(h2);
       streams.forEach(f => {
@@ -224,55 +343,46 @@ if (form) {
   function renderFormats() {
     if (currentTab === 'presets') return renderPresets();
     if (currentTab === 'audio') return renderAudio();
-    const list = allFormats.filter(f => (f.best_for === 'audio') === (currentTab === 'audio'));
-    if (!list.length) {
-      formatsDiv.innerHTML = '<div class="empty">No formats available.</div>';
-      return;
-    }
+    const list = allFormats.filter(f => f.best_for === 'video');
+    if (!list.length) { formatsDiv.innerHTML = '<div class="empty">No video formats available.</div>'; return; }
     const wrap = document.createElement('div');
     wrap.className = 'format-list';
     list.forEach(f => {
-      const isAudio = f.best_for === 'audio';
-      const title = isAudio ? (f.quality || 'Audio') + (f.abr ? ` · ${Math.round(f.abr)} kbps` : '') : renderResolution(f);
+      const h = f.height || parseInt((f.resolution || '').split('x').pop()) || 0;
+      const locked = !isAdmin && h > maxRes;
       const item = document.createElement('div');
-      item.className = 'format-item';
+      item.className = 'format-item' + (locked ? ' locked' : '');
       item.innerHTML = `
         <div class="format-main">
-          <span class="format-title">${esc(title)}</span>
-          <span class="badge ${isAudio ? 'audio' : ''}">${esc(f.codec)}</span>
-          ${!isAudio && f.quality ? `<span class="meta">${esc(f.quality)}</span>` : ''}
+          <span class="format-title">${esc(renderResolution(f))}</span>
+          <span class="badge">${esc(f.codec)}</span>
+          ${f.quality ? `<span class="meta">${esc(f.quality)}</span>` : ''}
           ${f.size ? `<span class="meta">${formatSize(f.size)}</span>` : ''}
+          ${locked ? '<span class="pill trial">🔒 Upgrade</span>' : ''}
         </div>
-        <button class="dl-btn small" data-quality="${esc(isAudio ? f.itag : f.quality)}" data-is-audio="${isAudio}">Download ${isAudio ? 'audio' : 'video'}</button>`;
+        ${locked
+          ? '<a class="btn small secondary" href="/pricing">Upgrade</a>'
+          : `<button class="dl-btn small" data-quality="${esc(f.quality)}" data-is-audio="false">Download video</button>`}`;
       wrap.appendChild(item);
     });
     formatsDiv.innerHTML = '';
     formatsDiv.appendChild(wrap);
-
     wrap.querySelectorAll('.dl-btn').forEach(btn => btn.addEventListener('click', () => startDownload(btn)));
   }
 
-  // ---- real-time progress (smooth animated) ----
-  const jobPct = document.getElementById('job-pct');
-  const jobElapsed = document.getElementById('job-elapsed');
-  const jobMeterEl = document.getElementById('job-meter');
+  // ---- live progress ----
   const steps = [...document.querySelectorAll('#stepper .step')];
   const STEP_OF = {queued: 0, preparing: 1, downloading: 2, converting: 3, merging: 3, done: 4, failed: 3, error: 3};
-
   let shownPct = 0, targetPct = 0, rafId = null, startedAt = 0, timerId = null, pollToken = 0;
 
   function tick() {
-    // ease the displayed value toward the real value
     shownPct += (targetPct - shownPct) * 0.12;
     if (Math.abs(targetPct - shownPct) < 0.05) shownPct = targetPct;
     jobMeter.style.width = shownPct + '%';
     jobPct.textContent = Math.round(shownPct) + '%';
     rafId = shownPct === targetPct ? null : requestAnimationFrame(tick);
   }
-  function setTarget(p) {
-    targetPct = Math.max(0, Math.min(100, p));
-    if (!rafId) rafId = requestAnimationFrame(tick);
-  }
+  function setTarget(p) { targetPct = Math.max(0, Math.min(100, p)); if (!rafId) rafId = requestAnimationFrame(tick); }
   function setStep(status) {
     const cur = STEP_OF[status] ?? 0;
     const failed = status === 'failed' || status === 'error';
@@ -282,50 +392,59 @@ if (form) {
       s.classList.toggle('failed', failed && i === cur);
     });
   }
-  function fmtElapsed(ms) {
-    const s = Math.floor(ms / 1000);
-    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
-  }
+  function fmtElapsed(ms) { const s = Math.floor(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
   function resetProgress() {
     shownPct = targetPct = 0;
-    jobMeter.style.width = '0%';
-    jobPct.textContent = '0%';
-    jobMeterEl.classList.remove('done', 'failed');
-    jobBox.classList.remove('success');
-    setStep('queued');
-    startedAt = Date.now();
+    jobMeter.style.width = '0%'; jobPct.textContent = '0%';
+    jobMeterEl.classList.remove('done', 'failed'); jobBox.classList.remove('success');
+    setStep('queued'); startedAt = Date.now();
     clearInterval(timerId);
     timerId = setInterval(() => { jobElapsed.textContent = fmtElapsed(Date.now() - startedAt); }, 500);
   }
 
-  async function startDownload(btn) {
+  async function startDownload(btn, confirmDup = false) {
     const isAudio = btn.dataset.isAudio === 'true';
     const label = `Download ${isAudio ? 'audio' : 'video'}`;
     const dlForm = new FormData();
     dlForm.append('url', currentUrl);
     dlForm.append('quality', btn.dataset.quality);
     dlForm.append('audio_only', isAudio);
+    if (confirmDup) dlForm.append('confirm_duplicate', 'true');
 
-    btn.disabled = true;
-    btn.innerText = 'Starting…';
+    btn.disabled = true; btn.innerText = 'Starting…';
     try {
       const rs = await fetch('/download', {method: 'POST', body: dlForm});
       const j = await rs.json();
+      if (rs.status === 409 && j.duplicate) {
+        const when = j.when ? new Date(j.when + 'Z').toLocaleString() : '';
+        const msg = j.status === 'done'
+          ? `You already downloaded this video in the same quality (${when}).\n\nDownload it again? This uses 1 credit.`
+          : `This video is already being processed in the same quality (${j.status}).\n\nStart another download? This uses 1 credit.`;
+        if (confirm(msg)) { btn.disabled = false; return startDownload(btn, true); }
+        if (j.download_url) {
+          jobBox.style.display = 'block'; resetProgress(); clearInterval(timerId);
+          setStep('done'); setTarget(100); jobMeterEl.classList.add('done');
+          jobPill.textContent = 'done'; jobPill.className = 'status-pill done';
+          jobText.textContent = 'Your previous download is still available (no credit used).';
+          jobLink.innerHTML = `<a class="btn pop" href="${esc(j.download_url)}" target="_blank">⬇ Download previous file</a>`;
+          jobBox.scrollIntoView({behavior: 'smooth', block: 'center'});
+        }
+        btn.disabled = false; btn.innerText = label; return;
+      }
       if (j.job_id) {
         if (creditBox) { creditBox.dataset.used = parseInt(creditBox.dataset.used) + 1; renderCredits(); }
-        jobBox.style.display = 'block';
-        jobLink.innerHTML = '';
-        resetProgress();
+        jobBox.style.display = 'block'; jobLink.innerHTML = ''; resetProgress();
         jobBox.scrollIntoView({behavior: 'smooth', block: 'center'});
         pollJob(j.job_id, ++pollToken);
       } else {
-        alert(j.error || 'Unknown error');
+        if (j.upgrade_url && confirm((j.error || 'Upgrade required') + '\n\nGo to Plans & Pricing now?')) {
+          location.href = j.upgrade_url;
+        } else {
+          alert(j.error || 'Unknown error');
+        }
       }
-    } catch (err) {
-      alert('Failed to contact server.');
-    }
-    btn.disabled = false;
-    btn.innerText = label;
+    } catch (err) { alert('Failed to contact server.'); }
+    btn.disabled = false; btn.innerText = label;
   }
 
   form.addEventListener('submit', async (e) => {
@@ -334,20 +453,15 @@ if (form) {
     formatsDiv.innerHTML = '<div class="empty">Loading formats…</div>';
     formatsBtn.disabled = true;
     currentUrl = document.getElementById('url').value;
-    const fd = new FormData();
-    fd.append('url', currentUrl);
+    const fd = new FormData(); fd.append('url', currentUrl);
 
     const vid = extractYoutubeId(currentUrl);
     if (vid) {
       previewBox.style.display = 'block';
       thumbImg.src = `https://img.youtube.com/vi/${vid}/hqdefault.jpg`;
-      thumbImg.style.display = 'block';
-      playOverlay.style.display = 'flex';
-      playerContainer.style.display = 'none';
-      ytFrame.src = `https://www.youtube.com/embed/${vid}`;
-    } else {
-      previewBox.style.display = 'none';
-    }
+      thumbImg.style.display = 'block'; playOverlay.style.display = 'flex';
+      playerContainer.style.display = 'none'; ytFrame.src = `https://www.youtube.com/embed/${vid}`;
+    } else { previewBox.style.display = 'none'; }
 
     try {
       const res = await fetch('/formats', {method: 'POST', body: fd});
@@ -355,56 +469,42 @@ if (form) {
       if (data.error) {
         formatsDiv.innerHTML = `<div class="flash danger">${esc(data.error)}</div>`;
       } else {
+        if (data.title) {
+          videoMeta.style.display = 'block';
+          videoMeta.innerHTML = `<strong style="color:var(--text)">${esc(data.title)}</strong>${data.uploader ? ' · ' + esc(data.uploader) : ''}`;
+        }
         allFormats = data.formats || [];
         allPresets = data.presets || [];
         allAudioPresets = data.audio_presets || [];
         renderFormats();
       }
-    } catch (err) {
-      formatsDiv.innerHTML = '<div class="flash danger">Failed to load formats.</div>';
-    }
+    } catch (err) { formatsDiv.innerHTML = '<div class="flash danger">Failed to load formats.</div>'; }
     formatsBtn.disabled = false;
   });
 
   async function pollJob(jobId, token, failures = 0) {
-    if (token !== pollToken) return;           // a newer download started
+    if (token !== pollToken) return;
     try {
       const r = await fetch('/progress/' + jobId);
       const d = await r.json();
       if (token !== pollToken) return;
       if (d.error) { jobText.textContent = d.error; return; }
-
       const status = d.status;
-      setStep(status);
-      jobPill.textContent = status;
-      jobPill.className = 'status-pill ' + status;
+      setStep(status); jobPill.textContent = status; jobPill.className = 'status-pill ' + status;
       setTarget(d.progress || 0);
       jobText.textContent = d.detail || ({queued: 'Waiting in queue…', preparing: 'Preparing…'}[status] || '');
-
       if (status === 'done') {
-        setTarget(100);
-        clearInterval(timerId);
-        jobMeterEl.classList.add('done');
-        jobBox.classList.add('success');
+        setTarget(100); clearInterval(timerId);
+        jobMeterEl.classList.add('done'); jobBox.classList.add('success');
         jobText.textContent = 'Ready to download — finished in ' + fmtElapsed(Date.now() - startedAt);
-        if (d.download_url) {
-          jobLink.innerHTML = `<a class="btn pop" href="${esc(d.download_url)}" target="_blank">⬇ Download file</a>`;
-        }
+        if (d.download_url) jobLink.innerHTML = `<a class="btn pop" href="${esc(d.download_url)}" target="_blank">⬇ Download file</a>`;
       } else if (status === 'error' || status === 'failed') {
-        clearInterval(timerId);
-        jobMeterEl.classList.add('failed');
+        clearInterval(timerId); jobMeterEl.classList.add('failed');
         jobText.textContent = 'Error: ' + (d.error_message || d.error || 'Failed');
-      } else {
-        setTimeout(() => pollJob(jobId, token), 700);
-      }
+      } else { setTimeout(() => pollJob(jobId, token), 700); }
     } catch (err) {
-      if (failures < 5) {
-        jobText.textContent = 'Reconnecting…';
-        setTimeout(() => pollJob(jobId, token, failures + 1), 1500);
-      } else {
-        clearInterval(timerId);
-        jobText.textContent = 'Error: lost connection to server.';
-      }
+      if (failures < 5) { jobText.textContent = 'Reconnecting…'; setTimeout(() => pollJob(jobId, token, failures + 1), 1500); }
+      else { clearInterval(timerId); jobText.textContent = 'Error: lost connection to server.'; }
     }
   }
 }

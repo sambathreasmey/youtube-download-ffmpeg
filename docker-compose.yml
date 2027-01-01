@@ -13,10 +13,17 @@ services:
     environment:
       - FLASK_ENV=development
       - ADMIN_EMAILS=${ADMIN_EMAILS:-admin@example.com}   # comma-separated; these accounts become admins
+      - SECRET_KEY=${SECRET_KEY:-super-secret-change-me}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TELEGRAM_BOT_USERNAME=${TELEGRAM_BOT_USERNAME:-}
+      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-http://localhost:5000}
+      - WORKER_API_SECRET=${WORKER_API_SECRET:-}
       - DATABASE_URL=postgresql+psycopg2://ytuser:ytpass@postgres:5432/ytdb
       - RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672/
       - DOWNLOAD_DIR=/downloads
       - FFMPEG_CONTAINER=ffmpeg-helper
+      - COOKIES_PATH=${COOKIES_PATH:-}
+      - YTDLP_PROXY=${YTDLP_PROXY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -36,6 +43,8 @@ services:
       - RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672/
       - DOWNLOAD_DIR=/downloads
       - FFMPEG_CONTAINER=ffmpeg-helper
+      - COOKIES_PATH=${COOKIES_PATH:-}
+      - YTDLP_PROXY=${YTDLP_PROXY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -43,6 +52,27 @@ services:
         condition: service_healthy
       ffmpeg-helper:
         condition: service_started
+
+  bot:
+    build: ./app
+    container_name: yt-bot
+    command: ["python", "bot.py"]
+    restart: unless-stopped
+    volumes:
+      - ./downloads:/downloads
+    environment:
+      - DATABASE_URL=postgresql+psycopg2://ytuser:ytpass@postgres:5432/ytdb
+      - RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672/
+      - DOWNLOAD_DIR=/downloads
+      - SECRET_KEY=${SECRET_KEY:-super-secret-change-me}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TELEGRAM_BOT_USERNAME=${TELEGRAM_BOT_USERNAME:-}
+      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-http://localhost:5000}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
 
   postgres:
     image: postgres:16
@@ -52,7 +82,7 @@ services:
       POSTGRES_PASSWORD: ytpass
       POSTGRES_DB: ytdb
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -65,8 +95,8 @@ services:
     image: rabbitmq:3-management
     container_name: rabbitmq
     ports:
-      - "5672:5672"
-      - "15672:15672"    # management UI
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"    # management UI (localhost only)
     environment:
       - RABBITMQ_DEFAULT_USER=guest
       - RABBITMQ_DEFAULT_PASS=guest

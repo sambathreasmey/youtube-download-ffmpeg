@@ -2,24 +2,92 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}YT Downloader{% endblock %}</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#080c16">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>{% block title %}{{ site.site_name }}{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=3">
 </head>
-<body>
+<body class="{{ 'has-bottom-nav' if user else '' }}">
+{% if site.maintenance_mode %}
+<div class="banner warn">🛠️ Maintenance active{% if user and user.is_admin %} (Admin bypass){% else %} — downloads paused{% endif %}</div>
+{% endif %}
+{% if site.announcement %}
+<div class="banner">📢 {{ site.announcement }}</div>
+{% endif %}
+
 <nav class="navbar">
-  <a class="brand" href="{{ url_for('index') }}"><span class="logo">▶</span> YT Downloader</a>
+  <div class="nav-left">
+    <a class="brand" href="{{ url_for('index') }}">
+      <span class="logo">▶</span>
+      <span class="brand-name">{{ site.site_name }}</span>
+    </a>
+    <div class="nav-links desktop-only">
+      <a href="{{ url_for('index') }}" class="{{ 'active' if request.endpoint == 'index' }}">Downloader</a>
+      <a href="{{ url_for('pricing') }}" class="{{ 'active' if request.endpoint == 'pricing' }}">Plans &amp; Pricing</a>
+      {% if user %}
+        <a href="{{ url_for('history') }}" class="{{ 'active' if request.endpoint == 'history' }}">My Downloads</a>
+        {% if user.is_admin %}
+          <a href="{{ url_for('admin_dashboard') }}" class="admin-link {{ 'active' if request.endpoint and request.endpoint.startswith('admin') }}">Admin</a>
+        {% endif %}
+      {% endif %}
+    </div>
+  </div>
+
   <div class="nav-right">
     {% if user %}
-      <span class="email">{{ user.email }}</span>
-      {% if user.is_admin %}<a href="{{ url_for('admin_dashboard') }}">Admin</a>{% endif %}
-      <a href="{{ url_for('logout') }}">Logout</a>
+      {% if usage %}
+      <a href="{{ url_for('pricing') }}" class="credit-chip {{ 'empty' if usage.remaining == 0 else ('low' if usage.limit and usage.remaining / usage.limit <= 0.2 else '') }}" title="Daily credits remaining">
+        <span class="dot"></span>
+        <span>{{ usage.remaining }}<span class="desktop-only"> / {{ usage.limit }} left</span></span>
+      </a>
+      {% endif %}
+      {% if sub %}
+      <span class="pill {{ sub.status }} desktop-only">{{ sub.plan_name }}</span>
+      {% endif %}
+      <a href="{{ url_for('profile') }}" class="user-chip" title="Profile &amp; Billing">
+        <span class="avatar sm" style="background:{{ user.avatar_gradient }}">
+          {% if user.avatar_url %}<img src="{{ user.avatar_url }}" alt="">{% else %}{{ user.initials }}{% endif %}
+        </span>
+        <span class="uname desktop-only">{{ user.display_name }}</span>
+      </a>
+      <a href="{{ url_for('logout') }}" class="meta desktop-only">Logout</a>
     {% else %}
-      <a href="{{ url_for('login') }}">Login</a>
-      <a class="btn small" href="{{ url_for('register') }}">Register</a>
+      <a href="{{ url_for('pricing') }}" class="meta mobile-only" style="margin-right:4px">Plans</a>
+      <a href="{{ url_for('login') }}" class="btn xs secondary">Login</a>
+      <a class="btn xs" href="{{ url_for('register') }}">Start Free</a>
     {% endif %}
   </div>
 </nav>
+
 {% block body %}{% endblock %}
+
+{% if user %}
+<nav class="bottom-nav" aria-label="Mobile navigation">
+  <a href="{{ url_for('index') }}" class="{{ 'active' if request.endpoint == 'index' }}">
+    <span class="bn-ico">⬇</span>
+    <span>Download</span>
+  </a>
+  <a href="{{ url_for('pricing') }}" class="{{ 'active' if request.endpoint == 'pricing' }}">
+    <span class="bn-ico">💎</span>
+    <span>Plans</span>
+  </a>
+  <a href="{{ url_for('history') }}" class="{{ 'active' if request.endpoint == 'history' }}">
+    <span class="bn-ico">📜</span>
+    <span>History</span>
+  </a>
+  <a href="{{ url_for('profile') }}" class="{{ 'active' if request.endpoint == 'profile' }}">
+    <span class="bn-ico">👤</span>
+    <span>Profile</span>
+  </a>
+  {% if user.is_admin %}
+  <a href="{{ url_for('admin_dashboard') }}" class="{{ 'active' if request.endpoint and request.endpoint.startswith('admin') }}">
+    <span class="bn-ico">🛡</span>
+    <span>Admin</span>
+  </a>
+  {% endif %}
+</nav>
+{% endif %}
 </body>
 </html>

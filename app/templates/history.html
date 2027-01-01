@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}My Downloads · {{ site.site_name }}{% endblock %}
+{% block body %}
+<div class="container">
+  <div class="row" style="justify-content:space-between;align-items:center">
+    <div>
+      <h1 style="margin:0">My Downloads</h1>
+      <p class="sub" style="margin:0">Your recent web and Telegram downloads.</p>
+    </div>
+    <a href="{{ url_for('index') }}" class="btn small">+ New Download</a>
+  </div>
+
+  <div class="card">
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Date</th><th>Title</th><th>Quality</th><th>Source</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+        {% for r in rows %}
+        <tr>
+          <td class="meta">{{ r.created_at.strftime('%Y-%m-%d %H:%M') if r.created_at }}</td>
+          <td class="truncate" title="{{ r.title }}">{{ r.title }}{% if r.error %}<div class="sub-line" style="color:#fca5a5">{{ r.error[:70] }}</div>{% endif %}</td>
+          <td class="meta">{{ r.quality }}</td>
+          <td><span class="pill muted">{{ r.source }}</span></td>
+          <td><span class="pill {{ r.status }}">{{ r.status }}</span></td>
+          <td style="text-align:right">
+            {% if r.download_url %}<a class="btn xs" href="{{ r.download_url }}">⬇ Download</a>{% else %}<span class="meta">—</span>{% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="empty">You haven't downloaded anything yet.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

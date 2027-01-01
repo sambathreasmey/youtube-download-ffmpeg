@@ -1,0 +1,153 @@
+{% extends "base.html" %}
+{% block title %}Plans &amp; Pricing · {{ site.site_name }}{% endblock %}
+{% block body %}
+<div class="container wide">
+  <div class="hero">
+    <h1>Simple, transparent pricing</h1>
+    <p>Unlock higher daily limits, 4K UHD video, social media presets, and priority Telegram delivery.</p>
+  </div>
+
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for cat, msg in messages %}<div class="flash {{ cat }}">{{ msg }}</div>{% endfor %}
+  {% endwith %}
+
+  <div class="pricing-grid">
+    {% for pl in plans %}
+    {% set is_current = sub and sub.plan_id == pl.id and sub.is_paid %}
+    <div class="plan-card {{ 'featured' if pl.badge in ('Popular', 'Best Value') }}">
+      {% if pl.badge %}<span class="ribbon">{{ pl.badge }}</span>{% endif %}
+      <div>
+        <h2 style="margin:0 0 4px">{{ pl.name }}</h2>
+        <p class="meta" style="margin:0">{{ pl.description or '' }}</p>
+      </div>
+      <div class="plan-price">
+        {% if pl.price_usd == 0 %}Free{% else %}{{ site.currency_symbol }}{{ '%.2f'|format(pl.price_usd) }}<span> / {{ pl.duration_days }}d</span>{% endif %}
+      </div>
+      <div class="row" style="gap:6px">
+        <span class="pill teal">{{ pl.daily_limit }} / day</span>
+        <span class="pill">{{ '4K UHD' if pl.max_resolution >= 2160 else (pl.max_resolution ~ 'p') }}</span>
+      </div>
+      <ul class="feature-list">
+        {% for f in pl.feature_list %}<li>{{ f }}</li>{% endfor %}
+      </ul>
+      {% if is_current %}
+        <button type="button" class="secondary" onclick="openCheckout({{ pl.id }}, '{{ pl.name|e }}', '{{ '%.2f'|format(pl.price_usd) }}', {{ pl.duration_days }})">Extend Plan</button>
+      {% elif pl.price_usd == 0 %}
+        {% if user %}<button type="button" class="secondary" disabled>Included</button>
+        {% else %}<a class="btn secondary" href="{{ url_for('register') }}">Start Free Trial</a>{% endif %}
+      {% elif user %}
+        <button type="button" onclick="openCheckout({{ pl.id }}, '{{ pl.name|e }}', '{{ '%.2f'|format(pl.price_usd) }}', {{ pl.duration_days }})">Subscribe Now</button>
+      {% else %}
+        <a class="btn" href="{{ url_for('register') }}">Sign Up to Subscribe</a>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+
+  {% if user %}
+  <div class="grid-2">
+    <div class="card">
+      <h2>🎁 Have a Promo / Voucher Code?</h2>
+      <p class="sub">Redeem instant bonus credits or free VIP days.</p>
+      <form method="post" action="{{ url_for('promo_redeem') }}" class="row">
+        <input type="text" name="code" placeholder="Enter code (e.g. WELCOME50)" style="flex:1;text-transform:uppercase" required>
+        <button type="submit" class="small">Redeem</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>Need Help or Custom Quota?</h2>
+      <p class="sub">Contact our support team anytime for instant activation or business volume plans.</p>
+      <p style="margin:0">💬 Support: <strong>{{ site.support_contact }}</strong></p>
+    </div>
+  </div>
+
+  {% if payments %}
+  <div class="card">
+    <h2>Your Recent Payment Requests</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Date</th><th>Plan</th><th>Amount</th><th>Method / Ref</th><th>Status</th><th>Note</th></tr></thead>
+        <tbody>
+        {% for p in payments %}
+        <tr>
+          <td class="meta">{{ p.created_at.strftime('%Y-%m-%d %H:%M') if p.created_at }}</td>
+          <td><strong>{{ p.plan }}</strong></td>
+          <td>{{ site.currency_symbol }}{{ '%.2f'|format(p.amount) }}</td>
+          <td>{{ p.method }} · <code>{{ p.reference or '-' }}</code></td>
+          <td><span class="pill {{ p.status }}">{{ p.status }}</span></td>
+          <td class="meta">{{ p.admin_note or '—' }}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+  {% endif %}
+</div>
+
+{# Checkout Modal #}
+<div class="modal-backdrop" id="checkout-modal" onclick="if(event.target===this) closeCheckout()">
+  <div class="modal">
+    <div class="modal-head">
+      <div>
+        <h2 style="margin:0" id="co-title">Subscribe</h2>
+        <span class="meta" id="co-sub"></span>
+      </div>
+      <button type="button" class="xs secondary" onclick="closeCheckout()">✕</button>
+    </div>
+
+    {% if site.payment_qr_url %}
+    <div class="qr-box"><img src="{{ site.payment_qr_url }}" alt="Payment QR Code"></div>
+    {% endif %}
+
+    {% if site.bank_account_info %}
+    <div class="bank-box">{{ site.bank_account_info }}</div>
+    {% endif %}
+    <p class="meta" style="margin:0 0 14px">{{ site.payment_methods_note }}</p>
+
+    <form method="post" action="{{ url_for('subscribe') }}" enctype="multipart/form-data" class="stack">
+      <input type="hidden" name="plan_id" id="co-plan-id">
+      <div class="row">
+        <label>Payment Method
+          <select name="method">
+            <option value="khqr">KHQR / ABA / Wing</option>
+            <option value="bank">Bank Transfer</option>
+            <option value="paypal">PayPal</option>
+            <option value="crypto">USDT / Crypto</option>
+          </select>
+        </label>
+        <label>Discount Code (optional)
+          <input type="text" name="promo_code" placeholder="SAVE20" style="text-transform:uppercase">
+        </label>
+      </div>
+      <label>Transaction ID / Reference
+        <input type="text" name="reference" placeholder="Paste your bank transaction reference">
+      </label>
+      <label>Upload Payment Screenshot / Receipt (optional)
+        <input type="file" name="proof_image" accept="image/*">
+      </label>
+      <label>Note (optional)
+        <input type="text" name="proof_note" placeholder="Sender name or extra note">
+      </label>
+      <div class="row" style="justify-content:flex-end;margin-top:6px">
+        <button type="button" class="secondary small" onclick="closeCheckout()">Cancel</button>
+        <button type="submit" class="small">Submit Payment</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+function openCheckout(planId, name, price, days) {
+  document.getElementById('co-plan-id').value = planId;
+  document.getElementById('co-title').textContent = 'Upgrade to ' + name;
+  document.getElementById('co-sub').textContent = '{{ site.currency_symbol }}' + price + ' for ' + days + ' days';
+  document.getElementById('checkout-modal').classList.add('open');
+}
+function closeCheckout() {
+  document.getElementById('checkout-modal').classList.remove('open');
+}
+</script>
+{% endblock %}
