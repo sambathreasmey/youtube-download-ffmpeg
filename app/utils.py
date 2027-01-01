@@ -374,8 +374,10 @@ def log_audit(actor_id: int | None, action: str, target: str | None = None, deta
 
 def get_clean_youtube_url(full_url):
     parsed_url = urlparse(full_url)
-    query_params = parse_qs(parsed_url.query)
-    video_id = query_params.get("v")
-    if video_id:
-        return f"{parsed_url.scheme}://{parsed_url.netloc}{parsed_url.path}?v={video_id[0]}"
+    host = (parsed_url.hostname or "").lower()
+    if any(h in host for h in ("youtube.com", "youtu.be", "youtube-nocookie.com")):
+        query_params = parse_qs(parsed_url.query)
+        video_id = query_params.get("v")
+        if video_id:
+            return f"{parsed_url.scheme}://{parsed_url.netloc}{parsed_url.path}?v={video_id[0]}"
     return full_url

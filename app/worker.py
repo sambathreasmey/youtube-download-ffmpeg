@@ -20,7 +20,7 @@ from config import Config
 from models import DownloadJob
 from utils import get_clean_youtube_url, init_db
 from presets import PRESETS, AUDIO_PRESETS
-from services import MAIN_QUEUE, DLQ_QUEUE, RETRY_TIERS, declare_job_queues, publish_job
+from services import MAIN_QUEUE, DLQ_QUEUE, RETRY_TIERS, declare_job_queues, publish_job, detect_platform
 
 # =========================
 # LOGGING
@@ -334,7 +334,7 @@ def run_ffmpeg_merge(video_path: str, audio_path: str, output_path: str,
         cmd += ["-i", thumb_path]
         cmd += [
             "-map", "0:v:0",
-            "-map", "1:a:0",
+            "-map", "1:a:0?",
             "-map", "2:v:0",            # thumbnail as third stream
             "-c:v:0", "copy",           # copy main video (H.264 already)
             "-c:a:0", "aac",
@@ -344,7 +344,7 @@ def run_ffmpeg_merge(video_path: str, audio_path: str, output_path: str,
     else:
         cmd += [
             "-map", "0:v:0",
-            "-map", "1:a:0",
+            "-map", "1:a:0?",
             "-c:v", "copy",
             "-c:a", "aac",
         ]
@@ -434,7 +434,7 @@ def run_ffmpeg_preset(video_path: str, audio_path: str, output_path: str,
     ]
     if thumb_path:
         cmd += ["-i", thumb_path]
-    cmd += ["-filter_complex", filters, "-map", "[v]", "-map", "1:a:0"]
+    cmd += ["-filter_complex", filters, "-map", "[v]", "-map", "1:a:0?"]
     if thumb_path:
         cmd += ["-map", "2:v:0"]
 
@@ -491,20 +491,18 @@ def run_ffmpeg_audio(input_path: str, output_path: str, ap: dict, thumb_path: st
 # YT-DLP OPTIONS
 # =========================
 
-def get_ytdl_opts(outtmpl=None, fmt=None, progress=False, retry_count: int = 0):
+def get_ytdl_opts(outtmpl=None, fmt=None, progress=False, retry_count: int = 0, platform: str = "youtube"):
     """
-    Build yt-dlp options with an escalating strategy per retry attempt:
-      0: default 2026 yt-dlp clients + Deno ejs:github + 4 parallel fragments (fastest)
-      1: IPv4 + sequential fragments (1) + default clients + ejs:github
-      2: IPv4 + sequential + fallback clients [tv, web] + ejs:github
-      3: IPv4 + sequential + fallback clients [mweb, android_vr, tv] + ejs:github
-      4: IPv4 + sequential + default clients + ejs:github (paired with progressive fallback)
+    Build yt-dlp options with platform-aware defaults and escalating retry strategy.
+    Supports YouTube, Facebook, Instagram, and TikTok cleanly.
     """
+    is_yt = (platform == "youtube")
     opts = {
         "quiet": True,
         "no_warnings": True,
         "noprogress": True,
         "nocheckcertificate": True,
+        "noplaylist": True,
         "socket_timeout": 25,
         "retries": 5,
         "fragment_retries": 6,
@@ -512,15 +510,17 @@ def get_ytdl_opts(outtmpl=None, fmt=None, progress=False, retry_count: int = 0):
         # ⚠️  DO NOT set allow_unplayable_formats=True — it overrides format filters.
         # ⚠️  DO NOT override http_headers["User-Agent"] — causes HTTP 403 Forbidden.
         "format_sort": ["vcodec:avc1", "res", "fps"],  # prefer H.264 globally
-        "remote_components": ["ejs:github"],           # enable Deno JS challenge solver
     }
+
+    if is_yt:
+        opts["remote_components"] = ["ejs:github"]     # enable Deno JS challenge solver for YouTube
 
     if retry_count >= 1:
         opts["source_address"] = "0.0.0.0"             # force IPv4 (avoids IPv6 403/throttle)
-        opts["cachedir"] = False                       # bypass stale YouTube player/n-sig cache
-    if retry_count == 2:
+        opts["cachedir"] = False                       # bypass stale player/session cache
+    if is_yt and retry_count == 2:
         opts["extractor_args"] = {"youtube": {"player_client": ["tv", "web"]}}
-    elif retry_count == 3:
+    elif is_yt and retry_count == 3:
         opts["extractor_args"] = {"youtube": {"player_client": ["mweb", "android_vr", "tv"]}}
 
     if outtmpl:
@@ -536,6 +536,49 @@ def get_ytdl_opts(outtmpl=None, fmt=None, progress=False, retry_count: int = 0):
         opts["proxy"] = Config.YTDLP_PROXY
 
     return opts
+
+
+def _download_combined_media(url: str, tmp_dir: str, max_height: int | None, retry_count: int, platform: str):
+    """
+    Download Facebook / Instagram / TikTok video cleanly.
+    Handles both single-stream muxed MP4s (TikTok/Reels) and DASH video+audio streams.
+    """
+    media_tmpl = os.path.join(tmp_dir, "media.%(ext)s")
+    if max_height:
+        chain = [
+            f"bestvideo[height<={max_height}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<={max_height}]+bestaudio/best[height<={max_height}]/best",
+            "bestvideo+bestaudio/best",
+            "best",
+        ]
+    else:
+        chain = [
+            "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best",
+            "best",
+        ]
+
+    last_err = None
+    for f in chain:
+        try:
+            log.info(f"Trying {platform} format (attempt {retry_count + 1}): {f}")
+            opts = get_ytdl_opts(media_tmpl, f, progress=True, retry_count=retry_count, platform=platform)
+            opts["merge_output_format"] = "mp4"
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                ydl.download([url])
+            last_err = None
+            break
+        except Exception as e:
+            log.warning(f"{platform} format failed: {f} -> {e}")
+            last_err = e
+            if is_permanent_error(e):
+                raise
+
+    if last_err:
+        raise last_err
+
+    files = [p for p in Path(tmp_dir).glob("media.*") if not p.name.endswith(".part")]
+    if not files or not file_nonempty(str(files[0])):
+        raise RuntimeError(f"Missing downloaded {platform} media file")
+    return str(files[0])
 
 
 # =========================
@@ -728,6 +771,7 @@ def process_job(ch, method, properties, body):
         with _active_job_lock:
             _active_job_id = job_id
 
+        platform = detect_platform(url) or "youtube"
         preset_key = quality[7:] if (quality and quality.startswith("preset:")) else None
         preset = PRESETS.get(preset_key) if preset_key else None
         audio_preset_key = quality[8:] if (quality and quality.startswith("apreset:")) else None
@@ -737,7 +781,7 @@ def process_job(ch, method, properties, body):
         else:
             fmt = quality_to_format(quality)
 
-        log.info(f"Job ID : {job_id} (attempt {retry_count + 1}/{MAX_RETRIES + 1})")
+        log.info(f"Job ID : {job_id} [{platform}] (attempt {retry_count + 1}/{MAX_RETRIES + 1})")
         log.info(f"URL    : {url}")
         log.info(f"Quality: {quality} → format: {fmt}")
 
@@ -752,13 +796,14 @@ def process_job(ch, method, properties, body):
         os.makedirs(tmp_dir, exist_ok=True)
 
         # ── Extract metadata + thumbnail URL (single network call) ────────
-        with yt_dlp.YoutubeDL(get_ytdl_opts(retry_count=retry_count)) as ydl:
+        with yt_dlp.YoutubeDL(get_ytdl_opts(retry_count=retry_count, platform=platform)) as ydl:
             info = ydl.extract_info(url, download=False)
-            title = safe_filename(info.get("title", f"file-{job_id}"))
+            raw_title = info.get("title") or info.get("fulltitle") or info.get("description") or f"{platform}-{job_id}"
+            title = safe_filename(str(raw_title).splitlines()[0])
         if info.get("is_live"):
             raise RuntimeError("This video is a live stream and cannot be downloaded until it ends.")
         _ctx.duration = info.get("duration")
-        update_job(job_id, title=info.get("title"))
+        update_job(job_id, title=str(raw_title).splitlines()[0][:200])
 
         thumb_url = None
         thumbnails = info.get("thumbnails") or []
@@ -785,7 +830,7 @@ def process_job(ch, method, properties, body):
             else:
                 audio_fmt = "bestaudio[ext=m4a]/bestaudio/best"
             audio_raw = os.path.join(tmp_dir, "audio.%(ext)s")
-            with yt_dlp.YoutubeDL(get_ytdl_opts(audio_raw, audio_fmt, progress=True, retry_count=retry_count)) as ydl:
+            with yt_dlp.YoutubeDL(get_ytdl_opts(audio_raw, audio_fmt, progress=True, retry_count=retry_count, platform=platform)) as ydl:
                 ydl.download([url])
 
             audio_files = list(Path(tmp_dir).glob("audio.*"))
@@ -804,9 +849,13 @@ def process_job(ch, method, properties, body):
 
         # ── Platform preset path ──────────────────────────────────────────
         elif preset:
-            video_file, audio_file = download_video_audio(
-                url, tmp_dir, fmt, any_codec=True, retry_count=retry_count
-            )
+            if platform == "youtube":
+                video_file, audio_file = download_video_audio(
+                    url, tmp_dir, fmt, any_codec=True, retry_count=retry_count
+                )
+            else:
+                media_file = _download_combined_media(url, tmp_dir, preset.get("src_height"), retry_count, platform)
+                video_file, audio_file = media_file, media_file
             if not file_nonempty(video_file) or not file_nonempty(audio_file):
                 raise RuntimeError("Downloaded media is empty")
 
@@ -817,9 +866,15 @@ def process_job(ch, method, properties, body):
 
         # ── Video + Audio path ────────────────────────────────────────────
         else:
-            video_file, audio_file = download_video_audio(
-                url, tmp_dir, fmt, any_codec=False, retry_count=retry_count
-            )
+            if platform == "youtube":
+                video_file, audio_file = download_video_audio(
+                    url, tmp_dir, fmt, any_codec=False, retry_count=retry_count
+                )
+            else:
+                m_h = re.match(r"^(\d{3,4})p", str(quality or ""))
+                max_h = int(m_h.group(1)) if m_h else None
+                media_file = _download_combined_media(url, tmp_dir, max_h, retry_count, platform)
+                video_file, audio_file = media_file, media_file
 
             if not file_nonempty(video_file):
                 raise RuntimeError("Video file is empty")

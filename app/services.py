@@ -1,6 +1,7 @@
 """Logic shared by the web app and the Telegram bot:
 video-id parsing, duplicate detection, entitlement checks, job queueing,
 subscriptions, payments, promo codes, health checks, and Telegram helpers."""
+import hashlib
 import json
 import os
 import re
@@ -35,37 +36,142 @@ RESERVED_DIRS = ("_avatars", "_receipts", "_branding")
 _YT_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _URL_RE = re.compile(r"https?://[^\s<>]+")
 
+_PLATFORM_HOSTS = {
+    "youtube": ("youtube.com", "youtu.be", "music.youtube.com", "youtube-nocookie.com"),
+    "tiktok": ("tiktok.com", "vm.tiktok.com", "vt.tiktok.com"),
+    "instagram": ("instagram.com", "instagr.am"),
+    "facebook": ("facebook.com", "fb.watch", "fb.com"),
+}
 
-# ---------------------------------------------------------------- URLs / quality
-def extract_video_id(url: str | None) -> str | None:
+
+def _strip_host_prefix(host: str) -> str:
+    h = (host or "").lower().strip()
+    for prefix in ("www.", "m.", "web.", "mobile."):
+        if h.startswith(prefix):
+            h = h[len(prefix):]
+    return h
+
+
+def detect_platform(url: str | None) -> str | None:
     if not url:
         return None
     try:
         u = urlparse(url.strip())
     except ValueError:
         return None
-    host = (u.hostname or "").lower()
-    for prefix in ("www.", "m."):
-        if host.startswith(prefix):
-            host = host[len(prefix):]
-    vid = None
-    if host == "youtu.be":
-        vid = u.path.lstrip("/").split("/")[0]
-    elif host in ("youtube.com", "music.youtube.com", "youtube-nocookie.com"):
-        if u.path == "/watch":
+    if u.scheme not in ("http", "https") or not u.hostname:
+        return None
+    base = _strip_host_prefix(u.hostname)
+    for plat, hosts in _PLATFORM_HOSTS.items():
+        if base in hosts:
+            return plat
+    return None
+
+
+def parse_media_url(raw_url: str | None) -> tuple[str, str, str] | None:
+    """
+    Validate and canonicalize a supported media URL (YouTube, Facebook, Instagram, TikTok).
+    Returns (platform, media_id, canonical_url) or None.
+    Strictly allowlists official domains to prevent SSRF & yt-dlp argument injection.
+    """
+    if not raw_url:
+        return None
+    raw = str(raw_url).strip()
+    if len(raw) > 1000 or any(c in raw for c in ("\r", "\n", "\x00")) or raw.startswith("-"):
+        return None
+    try:
+        u = urlparse(raw)
+    except ValueError:
+        return None
+    if u.scheme not in ("http", "https") or not u.hostname:
+        return None
+
+    host = u.hostname.lower()
+    base = _strip_host_prefix(host)
+    path = u.path or "/"
+    if ".." in path:
+        return None
+
+    # 1. YouTube
+    if base in _PLATFORM_HOSTS["youtube"]:
+        vid = None
+        if base == "youtu.be":
+            vid = path.lstrip("/").split("/")[0]
+        elif path in ("/watch", "/watch/"):
             vid = (parse_qs(u.query).get("v") or [None])[0]
         else:
-            parts = [p for p in u.path.split("/") if p]
+            parts = [p for p in path.split("/") if p]
             if len(parts) >= 2 and parts[0] in ("shorts", "embed", "live", "v"):
                 vid = parts[1]
-    return vid if vid and _YT_ID.match(vid) else None
+        if vid and _YT_ID.match(vid):
+            return "youtube", vid, f"https://www.youtube.com/watch?v={vid}"
+        return None
+
+    # 2. TikTok
+    if base in _PLATFORM_HOSTS["tiktok"]:
+        parts = [p for p in path.split("/") if p]
+        if not parts:
+            return None
+        clean_host = host if host in ("vm.tiktok.com", "vt.tiktok.com") else "www.tiktok.com"
+        clean_path = "/" + "/".join(parts)
+        m = re.search(r"/(?:video|photo)/(\d+)", clean_path)
+        key = m.group(1) if m else hashlib.sha1(f"{clean_host}{clean_path}".encode()).hexdigest()[:12]
+        return "tiktok", f"tt:{key}", f"https://{clean_host}{clean_path}"
+
+    # 3. Instagram
+    if base in _PLATFORM_HOSTS["instagram"]:
+        parts = [p for p in path.split("/") if p]
+        if len(parts) < 2:
+            return None
+        if parts[0] not in ("reel", "reels", "p", "tv", "share", "stories"):
+            return None
+        clean_path = "/" + "/".join(parts) + "/"
+        code = parts[2] if parts[0] in ("share", "stories") and len(parts) >= 3 else parts[1]
+        key = re.sub(r"[^A-Za-z0-9_-]", "", code)[:24] or hashlib.sha1(clean_path.encode()).hexdigest()[:12]
+        return "instagram", f"ig:{key}", f"https://www.instagram.com{clean_path}"
+
+    # 4. Facebook
+    if base in _PLATFORM_HOSTS["facebook"]:
+        parts = [p for p in path.split("/") if p]
+        qs = parse_qs(u.query)
+        clean_host = "fb.watch" if base == "fb.watch" else "www.facebook.com"
+        if base == "fb.watch":
+            if not parts:
+                return None
+            clean_path = "/" + "/".join(parts) + "/"
+            key = re.sub(r"[^A-Za-z0-9_-]", "", parts[0])[:24] or hashlib.sha1(clean_path.encode()).hexdigest()[:12]
+            return "facebook", f"fb:{key}", f"https://fb.watch{clean_path}"
+
+        safe_q = []
+        vid_num = None
+        for qk in ("v", "story_fbid", "id"):
+            vals = qs.get(qk)
+            if vals and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", vals[0]):
+                safe_q.append(f"{qk}={vals[0]}")
+                if qk in ("v", "story_fbid") and not vid_num:
+                    vid_num = vals[0]
+        if not parts and not safe_q:
+            return None
+        clean_path = "/" + "/".join(parts) if parts else "/"
+        canonical = f"https://{clean_host}{clean_path}" + (f"?{'&'.join(safe_q)}" if safe_q else "")
+        m = re.search(r"/(?:reel|videos|watch|share/[rv])/([A-Za-z0-9_.-]+)", clean_path)
+        key = vid_num or (m.group(1)[:24] if m else hashlib.sha1(canonical.encode()).hexdigest()[:12])
+        return "facebook", f"fb:{key}", canonical
+
+    return None
+
+
+# ---------------------------------------------------------------- URLs / quality
+def extract_video_id(url: str | None) -> str | None:
+    parsed = parse_media_url(url)
+    return parsed[1] if parsed else None
 
 
 def find_youtube_url(text_in: str) -> str | None:
-    """First YouTube link inside free text (works with the YouTube app's 'Share' text)."""
+    """First supported video link (YouTube/Facebook/Instagram/TikTok) inside free text."""
     for m in _URL_RE.finditer(text_in or ""):
         url = m.group(0).rstrip(").,>]")
-        if extract_video_id(url):
+        if parse_media_url(url):
             return url
     return None
 

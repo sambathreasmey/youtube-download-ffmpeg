@@ -21,7 +21,7 @@ from models import DownloadJob, User, Plan, Payment, PromoCode, AuditLog
 from presets import PRESETS, AUDIO_PRESETS, public_presets, public_audio_presets
 from services import (
     ACTIVE_STATUSES, LINK_TTL_MINUTES,
-    extract_video_id, normalize_quality, find_duplicate, queue_job, publish_job,
+    extract_video_id, parse_media_url, normalize_quality, find_duplicate, queue_job, publish_job,
     check_download_allowed, activate_subscription, approve_payment, reject_payment,
     notify_admins_payment, grant_bonus_credits, redeem_promo_code, apply_discount_code,
     create_link_token, make_download_url, read_download_token, get_bot_username, tg_api,
@@ -1323,6 +1323,7 @@ def _extract_worker_info_sync(url: str, cache_key: str):
         payload = {
             "id": info.get("id"),
             "title": info.get("title") or "Untitled",
+            "thumbnail": info.get("thumbnail"),
             "duration": info.get("duration"),
             "uploader": info.get("uploader"),
             "live": bool(info.get("is_live")),
@@ -1346,11 +1347,11 @@ def api_worker_info():
     if not ok:
         return jsonify({"error": "rate_limited" if code == 429 else "unauthorized"}), code
     data = request.get_json(silent=True) or {}
-    vid = extract_video_id(data.get("url") or "")
-    if not vid:
-        return jsonify({"error": "valid YouTube URL required"}), 400
-    # Always reconstruct canonical YouTube URL (blocks SSRF & yt-dlp argument injection)
-    url = f"https://www.youtube.com/watch?v={vid}"
+    parsed = parse_media_url(data.get("url") or "")
+    if not parsed:
+        return jsonify({"error": "valid YouTube, Facebook, Instagram, or TikTok URL required"}), 400
+    # Always use strictly validated canonical URL (blocks SSRF & yt-dlp argument injection)
+    _platform, vid, url = parsed
     fast = bool(data.get("fast", False))
     cache_key = vid
 
@@ -1380,10 +1381,10 @@ def api_worker_create_job():
     if not ok:
         return jsonify({"error": "rate_limited" if code == 429 else "unauthorized"}), code
     data = request.get_json(silent=True) or {}
-    vid = extract_video_id(data.get("url") or "")
-    if not vid:
-        return jsonify({"error": "valid YouTube URL required"}), 400
-    url = f"https://www.youtube.com/watch?v={vid}"
+    parsed = parse_media_url(data.get("url") or "")
+    if not parsed:
+        return jsonify({"error": "valid YouTube, Facebook, Instagram, or TikTok URL required"}), 400
+    _platform, vid, url = parsed
     quality = normalize_quality(data.get("quality"))
     if not _is_valid_quality(quality):
         return jsonify({"error": "invalid quality preset"}), 400
