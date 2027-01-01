@@ -584,7 +584,8 @@ def _add_security_headers(resp):
 
 
 @app.route("/t/<token>")
-def telegram_file(token):
+@app.route("/t/<token>/<path:fname>")
+def telegram_file(token, fname=None):
     filename = read_download_token(token)
     if not filename:
         return "Link expired or invalid", 410
@@ -1480,6 +1481,100 @@ def api_worker_retry_job(job_id):
             "retry_count": 0,
         })
         return jsonify({"worker_job_id": str(job.id), "status": "queued"})
+
+
+_TG_TOKEN_VALID: bool | None = None
+
+
+def _has_valid_tg_token() -> bool:
+    global _TG_TOKEN_VALID
+    if _TG_TOKEN_VALID is not None:
+        return _TG_TOKEN_VALID
+    tok = (Config.TELEGRAM_BOT_TOKEN or "").strip()
+    if not tok:
+        _TG_TOKEN_VALID = False
+        return False
+    try:
+        import httpx
+        r = httpx.get(f"https://api.telegram.org/bot{tok}/getMe", timeout=5.0)
+        _TG_TOKEN_VALID = bool(r.status_code == 200 and r.json().get("ok"))
+    except Exception:
+        _TG_TOKEN_VALID = False
+    return _TG_TOKEN_VALID
+
+
+def _upload_file_to_telegram_bg(file_path: str, filename: str, chat_id: int, title: str):
+    """Upload a local file (up to 50 MB) directly to Telegram with no 3-second timeout."""
+    import html as _html
+    import httpx
+
+    tok = (Config.TELEGRAM_BOT_TOKEN or "").strip()
+    lower = filename.lower()
+    caption = f"✅ <b>{_html.escape(title or filename)}</b>"
+    if lower.endswith(".mp4"):
+        method, field, mime = "sendVideo", "video", "video/mp4"
+        data = {"chat_id": str(chat_id), "caption": caption, "parse_mode": "HTML", "supports_streaming": "true"}
+    elif lower.endswith(".mp3"):
+        method, field, mime = "sendAudio", "audio", "audio/mpeg"
+        data = {"chat_id": str(chat_id), "caption": caption, "parse_mode": "HTML", "title": (title or filename)[:64]}
+    elif lower.endswith(".m4a"):
+        method, field, mime = "sendAudio", "audio", "audio/mp4"
+        data = {"chat_id": str(chat_id), "caption": caption, "parse_mode": "HTML", "title": (title or filename)[:64]}
+    else:
+        method, field, mime = "sendDocument", "document", "application/octet-stream"
+        data = {"chat_id": str(chat_id), "caption": caption, "parse_mode": "HTML"}
+
+    try:
+        with open(file_path, "rb") as fp:
+            r = httpx.post(
+                f"https://api.telegram.org/bot{tok}/{method}",
+                data=data,
+                files={field: (filename, fp, mime)},
+                timeout=180.0,
+            )
+        if r.status_code != 200 or not r.json().get("ok"):
+            app.logger.error("Direct Telegram upload failed (%s): %s", r.status_code, r.text[:300])
+    except Exception:
+        app.logger.exception("Direct Telegram upload exception for chat %s", chat_id)
+
+
+@app.route("/api/worker/jobs/<int:job_id>/deliver", methods=["POST"])
+def api_worker_deliver_job(job_id):
+    """Upload a finished file (<= 50 MB) directly from worker disk to Telegram in background."""
+    ok, code = _check_worker_auth()
+    if not ok:
+        return jsonify({"error": "rate_limited" if code == 429 else "unauthorized"}), code
+    if not _has_valid_tg_token():
+        return jsonify({"accepted": False, "reason": "bot_token_unavailable"})
+
+    data = request.get_json(silent=True) or {}
+    try:
+        chat_id = int(data.get("chat_id"))
+    except (TypeError, ValueError):
+        return jsonify({"error": "valid chat_id required"}), 400
+    title = str(data.get("title") or "").strip()[:200]
+
+    with SessionLocal() as db:
+        job = db.get(DownloadJob, job_id)
+        if not job or job.status != "done" or not job.output_file:
+            return jsonify({"accepted": False, "reason": "not_ready"}), 404
+        base = os.path.basename(job.output_file)
+        path = os.path.realpath(os.path.join(Config.DOWNLOAD_DIR, base))
+        root = os.path.realpath(Config.DOWNLOAD_DIR)
+        if not path.startswith(root + os.sep) or not os.path.isfile(path):
+            return jsonify({"accepted": False, "reason": "file_missing"}), 404
+        size = os.path.getsize(path)
+        max_bytes = min(int(getattr(Config, "TELEGRAM_MAX_UPLOAD_MB", 49) or 49), 50) * 1024 * 1024
+        if size > max_bytes:
+            return jsonify({"accepted": False, "reason": "over_50mb", "file_size": size})
+        chosen_title = title or job.title or base
+
+    threading.Thread(
+        target=_upload_file_to_telegram_bg,
+        args=(path, base, chat_id, chosen_title),
+        daemon=True,
+    ).start()
+    return jsonify({"accepted": True, "file_size": size})
 
 
 @app.route("/api/worker/health", methods=["GET"])

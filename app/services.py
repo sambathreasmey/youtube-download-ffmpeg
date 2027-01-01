@@ -455,7 +455,10 @@ def _serializer():
 
 
 def make_download_url(filename: str) -> str:
-    return f"{Config.PUBLIC_BASE_URL}/t/{_serializer().dumps(filename)}"
+    ext = os.path.splitext(filename)[1].lower()
+    if ext not in (".mp4", ".mp3", ".m4a", ".opus", ".wav", ".webm", ".mkv"):
+        ext = ".bin"
+    return f"{Config.PUBLIC_BASE_URL}/t/{_serializer().dumps(filename)}/media{ext}"
 
 
 def read_download_token(token: str, max_age: int = 24 * 3600) -> str | None:
